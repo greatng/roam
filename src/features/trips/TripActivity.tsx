@@ -1104,6 +1104,7 @@ export function TripActivity({
         <Button
           type="button"
           size="small"
+          appearance={senior ? "primary" : "secondary"}
           prefix={<ActionIcon kind="senior" />}
           aria-pressed={senior}
           onClick={() => setSenior(!senior)}

@@ -318,12 +318,14 @@ export function App() {
     return r.data;
   }
   const tripChoices = trips.data?.filter((trip) => trip.id !== selectedId);
-  const showTripControls =
-    members.data && trips.data?.some((trip) => trip.id === selectedId);
+  const hasActiveTrip = trips.data?.some((trip) => trip.id === selectedId);
+  const showTripControls = members.data && hasActiveTrip;
+  const TripTitle = isInvitation ? "h2" : "h1";
   const refreshStatus = (
     <Button
       type="button"
       size="small"
+      appearance="secondary"
       prefix={<ActionIcon kind="refresh" />}
       onClick={() => void qc.invalidateQueries()}
     >
@@ -339,7 +341,9 @@ export function App() {
           <RoamLogo />
         </a>
         <Button
+          class="language-toggle"
           type="button"
+          appearance="tertiary"
           onClick={() => {
             thai.value = !thai.value;
             document.documentElement.lang = thai.value ? "th" : "en";
@@ -349,42 +353,54 @@ export function App() {
         </Button>
         <div class="header-actions">
           <ThemeToggle thai={thai.value} />
-          {uid && (
-            <div class="account-control" ref={accountControl}>
-              <IconButton
-                class="account-toggle"
-                aria-label={
-                  user?.is_anonymous
+          <div class="account-control" ref={accountControl}>
+            <IconButton
+              class="account-toggle"
+              aria-label={
+                !uid
+                  ? t("Appearance settings", "ตั้งค่าการแสดงผล")
+                  : user?.is_anonymous
                     ? t("Guest account", "บัญชีผู้เยี่ยมชม")
                     : t("Account", "บัญชี")
-                }
-                aria-expanded={accountOpen}
-                aria-controls={accountOpen ? "account-panel" : undefined}
-                onClick={() => {
-                  setAccountOpen(!accountOpen);
-                  setSignOutWarning(false);
-                }}
+              }
+              aria-expanded={accountOpen}
+              aria-controls={accountOpen ? "account-panel" : undefined}
+              onClick={() => {
+                setAccountOpen(!accountOpen);
+                setSignOutWarning(false);
+              }}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                focusable="false"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
               >
-                <svg
-                  viewBox="0 0 24 24"
-                  aria-hidden="true"
-                  focusable="false"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.8"
-                  stroke-linecap="round"
-                >
-                  <circle cx="12" cy="8" r="3.5" />
-                  <path d="M5 20v-1a7 7 0 0 1 14 0v1" />
-                </svg>
-              </IconButton>
-              {accountOpen && (
-                <section
-                  id="account-panel"
-                  class="account-menu"
-                  aria-label={t("Account", "บัญชี")}
-                >
-                  <ThemeChoice thai={thai.value} />
+                {uid ? (
+                  <>
+                    <circle cx="12" cy="8" r="3.5" />
+                    <path d="M5 20v-1a7 7 0 0 1 14 0v1" />
+                  </>
+                ) : (
+                  <path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4" />
+                )}
+              </svg>
+            </IconButton>
+            {accountOpen && (
+              <section
+                id="account-panel"
+                class="account-menu"
+                aria-label={
+                  uid
+                    ? t("Account", "บัญชี")
+                    : t("Appearance settings", "ตั้งค่าการแสดงผล")
+                }
+              >
+                <ThemeChoice thai={thai.value} />
+                {uid && (
                   <p>
                     {user?.is_anonymous
                       ? t(
@@ -393,66 +409,70 @@ export function App() {
                         )
                       : user?.email}
                   </p>
-                  {user?.is_anonymous && (
-                    <Button
-                      type="button"
-                      onClick={() => {
-                        focusEmailAccess.current = true;
-                        selectTrip(null);
-                        setAccountOpen(false);
-                        if (isInvitation) location.hash = "#/trips";
-                      }}
-                    >
-                      {t(
-                        "Verify email to keep access",
-                        "ยืนยันอีเมลเพื่อใช้งานบนอุปกรณ์อื่น",
-                      )}
-                    </Button>
-                  )}
+                )}
+                {user?.is_anonymous && (
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      focusEmailAccess.current = true;
+                      selectTrip(null);
+                      setAccountOpen(false);
+                      if (isInvitation) location.hash = "#/trips";
+                    }}
+                  >
+                    {t(
+                      "Verify email to keep access",
+                      "ยืนยันอีเมลเพื่อใช้งานบนอุปกรณ์อื่น",
+                    )}
+                  </Button>
+                )}
+                {uid && (
                   <Button type="button" onClick={() => void prepareSignOut()}>
                     {t("Sign out of this device", "ออกจากระบบบนอุปกรณ์นี้")}
                   </Button>
-                  {signOutWarning && (
-                    <section
-                      role="alert"
-                      aria-label={t("Confirm sign out", "ยืนยันการออกจากระบบ")}
-                    >
-                      <p>
-                        {user?.is_anonymous
-                          ? t(
-                              "Signing out of a guest account can lose access to your trips. Ask your organizer about supervised recovery before continuing.",
-                              "การออกจากบัญชีผู้เยี่ยมชมอาจทำให้เข้าถึงทริปไม่ได้ กรุณาติดต่อผู้จัดเรื่องกู้คืนบัญชีก่อน",
-                            )
-                          : t(
-                              "You can sign in again with your email. Saved trip data will be removed from this device.",
-                              "คุณลงชื่อเข้าใช้ด้วยอีเมลได้อีกครั้ง ข้อมูลทริปที่บันทึกไว้จะถูกลบจากอุปกรณ์นี้",
-                            )}
-                      </p>
-                      {pendingCount > 0 && (
-                        <p>
-                          {t(
-                            `${pendingCount} saved action(s) will be removed from this device. Some may already have reached the server. Reconnect and check the trip before signing out.`,
-                            `มี ${pendingCount} รายการที่บันทึกไว้และจะถูกลบ บางรายการอาจถึงเซิร์ฟเวอร์แล้ว กรุณาเชื่อมต่อและตรวจสอบทริปก่อนออกจากระบบ`,
+                )}
+                {uid && signOutWarning && (
+                  <section
+                    role="alert"
+                    aria-label={t("Confirm sign out", "ยืนยันการออกจากระบบ")}
+                  >
+                    <p>
+                      {user?.is_anonymous
+                        ? t(
+                            "Signing out of a guest account can lose access to your trips. Ask your organizer about supervised recovery before continuing.",
+                            "การออกจากบัญชีผู้เยี่ยมชมอาจทำให้เข้าถึงทริปไม่ได้ กรุณาติดต่อผู้จัดเรื่องกู้คืนบัญชีก่อน",
+                          )
+                        : t(
+                            "You can sign in again with your email. Saved trip data will be removed from this device.",
+                            "คุณลงชื่อเข้าใช้ด้วยอีเมลได้อีกครั้ง ข้อมูลทริปที่บันทึกไว้จะถูกลบจากอุปกรณ์นี้",
                           )}
-                        </p>
-                      )}
-                      <Button disabled={busy} onClick={() => void signOut()}>
-                        {t("Confirm sign out", "ยืนยันการออกจากระบบ")}
-                      </Button>
-                      <Button onClick={() => setSignOutWarning(false)}>
-                        {t("Keep signed in", "ใช้บัญชีนี้ต่อ")}
-                      </Button>
-                    </section>
-                  )}
-                </section>
-              )}
-            </div>
-          )}
+                    </p>
+                    {pendingCount > 0 && (
+                      <p>
+                        {t(
+                          `${pendingCount} saved action(s) will be removed from this device. Some may already have reached the server. Reconnect and check the trip before signing out.`,
+                          `มี ${pendingCount} รายการที่บันทึกไว้และจะถูกลบ บางรายการอาจถึงเซิร์ฟเวอร์แล้ว กรุณาเชื่อมต่อและตรวจสอบทริปก่อนออกจากระบบ`,
+                        )}
+                      </p>
+                    )}
+                    <Button disabled={busy} onClick={() => void signOut()}>
+                      {t("Confirm sign out", "ยืนยันการออกจากระบบ")}
+                    </Button>
+                    <Button onClick={() => setSignOutWarning(false)}>
+                      {t("Keep signed in", "ใช้บัญชีนี้ต่อ")}
+                    </Button>
+                  </section>
+                )}
+              </section>
+            )}
+          </div>
         </div>
       </header>
       <PwaUpdate thai={thai.value} />
       <main ref={appMain}>
-        <h1>{t("Your trips, together.", "เดินทางไปด้วยกัน")}</h1>
+        {(!hasActiveTrip || isInvitation) && (
+          <h1>{t("Your trips, together.", "เดินทางไปด้วยกัน")}</h1>
+        )}
         {error && <p role="alert">{error}</p>}
         {(trips.error || members.error || requests.error || invites.error) && (
           <p role="alert">
@@ -744,9 +764,9 @@ export function App() {
             );
             return (
               <section class="trip-workspace" key={trip.id}>
-                <h2 ref={tripHeading} tabIndex={-1}>
+                <TripTitle ref={tripHeading} tabIndex={-1}>
                   {trip.title}
-                </h2>
+                </TripTitle>
                 <p>
                   {trip.start_date} — {trip.end_date} · {trip.base_currency} ·{" "}
                   {t(
