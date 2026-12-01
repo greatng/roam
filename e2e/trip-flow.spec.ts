@@ -2532,6 +2532,52 @@ test("verified traveler can enter another invitation from an active trip", async
   expect(joins).toBe(1);
 });
 
+test("guest can reach email verification from an invitation without replacing the session", async ({
+  page,
+}, testInfo) => {
+  const thai = !!testInfo.project.use.hasTouch;
+  const email = "guest@example.test";
+  await installFixture(page, { guest: true });
+  let joins = 0;
+  await page.route("**/functions/v1/invite-gateway", async (route) => {
+    joins++;
+    await route.abort();
+  });
+  await page.route("**/auth/v1/user", async (route) => {
+    expect(route.request().method()).toBe("PUT");
+    expect(route.request().headers().authorization).toBe(`Bearer ${token}`);
+    expect(route.request().postDataJSON()).toMatchObject({ email });
+    await route.fulfill({ json: { id: uid, is_anonymous: true } });
+  });
+  await page.goto("/#/join/1234567890abcdef");
+  if (thai) await page.getByRole("button", { name: "ไทย / English" }).tap();
+  const account = page.getByRole("button", {
+    name: thai ? "บัญชีผู้เยี่ยมชม" : "Guest account",
+  });
+  await account.click();
+  const verify = page.getByRole("button", {
+    name: thai
+      ? "ยืนยันอีเมลเพื่อใช้งานบนอุปกรณ์อื่น"
+      : "Verify email to keep access",
+  });
+  if (thai) await verify.tap();
+  else await verify.press("Enter");
+  await expect(page).toHaveURL(/#\/trips$/);
+  await expect(
+    page.getByRole("heading", {
+      name: thai ? "ยืนยันอีเมลของคุณ" : "Verify your email",
+    }),
+  ).toBeFocused();
+  await expect(account).toBeVisible();
+  const emailField = page.getByLabel(thai ? "ที่อยู่อีเมล" : "Email address");
+  await emailField.fill(email);
+  await emailField.press("Enter");
+  await expect(
+    page.getByLabel(thai ? "รหัส 6 หลัก" : "Six-digit code"),
+  ).toBeVisible();
+  expect(joins).toBe(0);
+});
+
 test("Thai guest entry fits the viewport and uses the dark theme", async ({
   page,
 }, testInfo) => {

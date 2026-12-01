@@ -84,7 +84,14 @@ export function App() {
     focusTripHeading.current = false;
     revealEditor(tripHeading.current);
   }, [selectedId]);
+  const emailHeading = useRef<HTMLHeadingElement>(null);
+  const focusEmailAccess = useRef(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  useLayoutEffect(() => {
+    if (!focusEmailAccess.current || !emailHeading.current) return;
+    focusEmailAccess.current = false;
+    revealEditor(emailHeading.current);
+  }, [accountOpen, isInvitation, selectedId]);
   const [signOutWarning, setSignOutWarning] = useState(false);
   const accountControl = useRef<HTMLDivElement>(null);
   const appHeader = useRef<HTMLElement>(null);
@@ -390,13 +397,15 @@ export function App() {
                     <Button
                       type="button"
                       onClick={() => {
+                        focusEmailAccess.current = true;
                         selectTrip(null);
                         setAccountOpen(false);
+                        if (isInvitation) location.hash = "#/trips";
                       }}
                     >
                       {t(
-                        "Create my own trips / Verify email",
-                        "ยืนยันอีเมลเพื่อสร้างทริป",
+                        "Verify email to keep access",
+                        "ยืนยันอีเมลเพื่อใช้งานบนอุปกรณ์อื่น",
                       )}
                     </Button>
                   )}
@@ -599,6 +608,7 @@ export function App() {
             key={uid ?? "signed-out"}
             guest={!!user?.is_anonymous}
             invitation={isInvitation}
+            headingRef={emailHeading}
             thai={thai.value}
             onVerified={() => {
               void db.auth.getSession().then(({ data }) => {
