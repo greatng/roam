@@ -70,6 +70,7 @@ export function App() {
     : null;
   const qrPanel = useRef<HTMLElement>(null);
   const [route, setRoute] = useState(location.hash);
+  const isInvitation = route.startsWith("#/join/");
   const [invitationError, setInvitationError] = useState<
     "empty" | "invalid" | null
   >(null);
@@ -450,7 +451,7 @@ export function App() {
             )}
           </p>
         )}
-        {route.startsWith("#/join/") ? (
+        {isInvitation ? (
           <section>
             <h2 class="editor-panel" ref={joinHeading} tabIndex={-1}>
               {t("Join a trip", "เข้าร่วมทริป")}
@@ -503,7 +504,7 @@ export function App() {
         ) : null}
         {!selectedId &&
           (!uid || user?.is_anonymous) &&
-          !route.startsWith("#/join/") && (
+          !isInvitation && (
             <section>
               <h2>{t("Join a trip", "เข้าร่วมทริป")}</h2>
               <p>
@@ -582,21 +583,21 @@ export function App() {
               </form>
             </section>
           )}
-        {!selectedId &&
-          !canCreateTrip(user) &&
-          !route.startsWith("#/join/") && (
-            <EmailAccess
-              key={uid ?? "signed-out"}
-              guest={!!user?.is_anonymous}
-              thai={thai.value}
-              onVerified={() => {
-                void db.auth.getSession().then(({ data }) => {
-                  setUser(data.session?.user ?? null);
-                  setUid(data.session?.user.id);
-                });
-              }}
-            />
-          )}
+        {(isInvitation ? !uid : !selectedId && !canCreateTrip(user)) && (
+          <EmailAccess
+            key={uid ?? "signed-out"}
+            guest={!!user?.is_anonymous}
+            invitation={isInvitation}
+            thai={thai.value}
+            onVerified={() => {
+              void db.auth.getSession().then(({ data }) => {
+                setUser(data.session?.user ?? null);
+                setUid(data.session?.user.id);
+                if (isInvitation) joinHeading.current?.focus();
+              });
+            }}
+          />
+        )}
         {!selectedId && canCreateTrip(user) && (
           <details
             class="create-trip"

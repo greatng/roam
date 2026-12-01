@@ -8,10 +8,12 @@ import {
 
 export function EmailAccess({
   guest,
+  invitation = false,
   thai,
   onVerified,
 }: {
   guest: boolean;
+  invitation?: boolean;
   thai: boolean;
   onVerified: () => void;
 }) {
@@ -71,17 +73,24 @@ export function EmailAccess({
   return (
     <section aria-labelledby="email-access-title">
       <h2 id="email-access-title">
-        {t("Create trips with your email", "สร้างทริปด้วยอีเมล")}
+        {invitation
+          ? t("Sign in with email", "ลงชื่อเข้าใช้ด้วยอีเมล")
+          : t("Create trips with your email", "สร้างทริปด้วยอีเมล")}
       </h2>
       <p>
-        {t(
-          guest
-            ? "You can keep joining trips as a guest. Verify an email to create your own trips while keeping this guest identity."
-            : "Sign in with a six-digit email code to create and manage your trips. Travelers can join by QR as guests.",
-          guest
-            ? "คุณยังเข้าร่วมทริปในฐานะผู้เยี่ยมชมได้ หากต้องการสร้างทริปเอง ให้ยืนยันอีเมลกับบัญชีที่ใช้อยู่"
-            : "ใช้รหัส 6 หลักที่ส่งทางอีเมลเพื่อลงชื่อเข้าใช้และสร้างหรือจัดการทริป ผู้เดินทางสแกนคิวอาร์โค้ดเพื่อเข้าร่วมในฐานะผู้เยี่ยมชมได้",
-        )}
+        {invitation
+          ? t(
+              "Already have a Roam account? Use the same email address to access your trips on this device.",
+              "มีบัญชี Roam อยู่แล้วใช่ไหม ใช้อีเมลเดิมเพื่อเข้าถึงทริปของคุณบนอุปกรณ์นี้",
+            )
+          : t(
+              guest
+                ? "You can keep joining trips as a guest. Verify an email to create your own trips while keeping this guest identity."
+                : "Sign in with a six-digit email code to create and manage your trips. Travelers can join by QR as guests.",
+              guest
+                ? "คุณยังเข้าร่วมทริปในฐานะผู้เยี่ยมชมได้ หากต้องการสร้างทริปเอง ให้ยืนยันอีเมลกับบัญชีที่ใช้อยู่"
+                : "ใช้รหัส 6 หลักที่ส่งทางอีเมลเพื่อลงชื่อเข้าใช้และสร้างหรือจัดการทริป ผู้เดินทางสแกนคิวอาร์โค้ดเพื่อเข้าร่วมในฐานะผู้เยี่ยมชมได้",
+            )}
       </p>
       {error && <p role="alert">{error}</p>}
       {enrollment ? (

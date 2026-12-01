@@ -2348,6 +2348,84 @@ test("pasted invitation requires submit and lets a guest correct the link", asyn
   ).toBeHidden();
 });
 
+test("returning user can sign in with email on an invitation", async ({
+  page,
+}, testInfo) => {
+  const invitation = "/#/join/1234567890abcdef";
+  const email = "fixture@example.test";
+  const thai = !!testInfo.project.use.hasTouch;
+  if (thai) await page.setViewportSize({ width: 320, height: 568 });
+  await page.emulateMedia({ colorScheme: thai ? "dark" : "light" });
+  let joinAttempts = 0;
+  await page.route("**/rest/v1/**", (route) => route.fulfill({ json: [] }));
+  await page.route("**/functions/v1/invite-gateway", async (route) => {
+    joinAttempts++;
+    await route.abort();
+  });
+  await page.route("**/auth/v1/otp", async (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({ email });
+    await route.fulfill({ json: {} });
+  });
+  await page.route("**/auth/v1/verify", async (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({
+      email,
+      token: "123456",
+      type: "email",
+    });
+    await route.fulfill({
+      json: {
+        access_token: token,
+        refresh_token: "fixture-refresh",
+        token_type: "bearer",
+        expires_in: 3600,
+        user: {
+          id: uid,
+          aud: "authenticated",
+          role: "authenticated",
+          email,
+          email_confirmed_at: "2026-01-01T00:00:00Z",
+          is_anonymous: false,
+          app_metadata: { provider: "email", providers: ["email"] },
+          user_metadata: {},
+          created_at: "2026-01-01T00:00:00Z",
+        },
+      },
+    });
+  });
+
+  await page.goto(invitation);
+  if (thai) await page.getByRole("button", { name: "ไทย / English" }).tap();
+  const signIn = page.getByRole("region", {
+    name: thai ? "ลงชื่อเข้าใช้ด้วยอีเมล" : "Sign in with email",
+  });
+  const emailField = signIn.getByLabel(thai ? "ที่อยู่อีเมล" : "Email address");
+  await expect(emailField).toBeVisible();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(page.viewportSize()!.width);
+  await emailField.fill(email);
+  if (thai)
+    await signIn
+      .getByRole("button", { name: "ส่งรหัสสำหรับลงชื่อเข้าใช้" })
+      .tap();
+  else await emailField.press("Enter");
+  const code = signIn.getByLabel(thai ? "รหัส 6 หลัก" : "Six-digit code");
+  await code.fill("123456");
+  if (thai) await signIn.getByRole("button", { name: "ยืนยันอีเมล" }).tap();
+  else await code.press("Enter");
+
+  await expect(signIn).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(invitation.slice(1) + "$"));
+  await expect(
+    page.getByRole("heading", { name: thai ? "เข้าร่วมทริป" : "Join a trip" }),
+  ).toBeFocused();
+  await page
+    .getByRole("button", { name: thai ? "บัญชี" : "Account", exact: true })
+    .click();
+  await expect(page.getByText(email)).toBeVisible();
+  expect(joinAttempts).toBe(0);
+});
+
 test("Thai guest entry fits the viewport and uses the dark theme", async ({
   page,
 }, testInfo) => {
