@@ -1,4 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
+import { getPalette, palettes, setPalette, subscribePalette } from "../palette";
 import {
   getThemePreference,
   setThemePreference,
@@ -54,31 +55,57 @@ function OptionIcon({ value }: { value: ThemePreference }) {
 // Adapted from 21st.dev @campsite/theme-toggle (component 554): retain its Light, Dark, System choices and selected treatment in a compact native radio group.
 export function ThemeChoice({ thai = false }: Props) {
   const [selected, setSelected] = useState(getThemePreference);
+  const [palette, setSelectedPalette] = useState(getPalette);
   useEffect(() => subscribeThemePreference(setSelected), []);
+  useEffect(() => subscribePalette(setSelectedPalette), []);
 
   return (
-    <fieldset class="theme-choice">
-      <legend>{thai ? "ธีมแอป" : "Appearance"}</legend>
-      <div class="theme-choice-options">
-        {options.map(({ value, english, thai: thaiLabel }) => {
-          const active = selected === value;
-          const label = thai ? thaiLabel : english;
-          return (
-            <label key={value} class="theme-choice-option">
+    <>
+      <fieldset class="theme-choice">
+        <legend>{thai ? "ธีมแอป" : "Appearance"}</legend>
+        <div class="theme-choice-options">
+          {options.map(({ value, english, thai: thaiLabel }) => {
+            const active = selected === value;
+            const label = thai ? thaiLabel : english;
+            return (
+              <label key={value} class="theme-choice-option">
+                <input
+                  type="radio"
+                  name="theme-choice"
+                  value={value}
+                  checked={active}
+                  onChange={() => setThemePreference(value)}
+                  aria-label={label}
+                />
+                <OptionIcon value={value} />
+                <span>{label}</span>
+              </label>
+            );
+          })}
+        </div>
+      </fieldset>
+      <fieldset class="theme-choice">
+        <legend>{thai ? "ชุดสี" : "Color palette"}</legend>
+        <div class="palette-options">
+          {palettes.map(({ id, english, thai: thaiLabel, swatch }) => (
+            <label key={id} class="theme-choice-option palette-option">
               <input
                 type="radio"
-                name="theme-choice"
-                value={value}
-                checked={active}
-                onChange={() => setThemePreference(value)}
-                aria-label={label}
+                name="color-palette"
+                value={id}
+                checked={palette === id}
+                onChange={() => setPalette(id)}
               />
-              <OptionIcon value={value} />
-              <span>{label}</span>
+              <span
+                class="palette-swatch"
+                aria-hidden="true"
+                style={{ backgroundColor: swatch }}
+              />
+              <span>{thai ? thaiLabel : english}</span>
             </label>
-          );
-        })}
-      </div>
-    </fieldset>
+          ))}
+        </div>
+      </fieldset>
+    </>
   );
 }

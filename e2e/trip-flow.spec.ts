@@ -2441,10 +2441,14 @@ test("returning user can sign in with email on an invitation", async ({
   await expect(
     page.getByRole("heading", { name: thai ? "เข้าร่วมทริป" : "Join a trip" }),
   ).toBeFocused();
-  await page
-    .getByRole("button", { name: thai ? "บัญชี" : "Account", exact: true })
-    .click();
+  const account = page.getByRole("button", {
+    name: thai ? "บัญชี" : "Account",
+    exact: true,
+  });
+  await account.click();
   await expect(page.getByText(email)).toBeVisible();
+  await account.click();
+  await expect(account).toHaveAttribute("aria-expanded", "false");
   expect(joinAttempts).toBe(0);
   await expect(page.getByRole("checkbox")).toHaveCount(0);
   await expect(
@@ -3750,6 +3754,85 @@ test("account Appearance offers Light, Dark, and System and follows the OS", asy
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
 
+test("color palettes are independent of appearance mode and persist across tabs", async ({
+  page,
+  context,
+}, testInfo) => {
+  const mobile = !!testInfo.project.use.hasTouch;
+  if (mobile) await page.setViewportSize({ width: 320, height: 650 });
+  else await installFixture(page);
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("palette-fixture-started")) {
+      localStorage.setItem("paikan-palette", "unknown");
+      localStorage.setItem("palette-fixture-started", "1");
+    }
+  });
+  await page.goto("/");
+  if (mobile) await page.getByRole("button", { name: "ไทย / English" }).tap();
+  const opener = page.getByRole("button", {
+    name: mobile ? "ตั้งค่าการแสดงผล" : "Account",
+    exact: true,
+  });
+  await opener.click();
+  const root = page.locator("html");
+  const group = page.getByRole("group", {
+    name: mobile ? "ชุดสี" : "Color palette",
+  });
+  const choice = (name: string) =>
+    group.getByRole("radio", { name, exact: true });
+  await expect(choice("Roam")).toBeChecked();
+  await expect(root).toHaveAttribute("data-palette", "roam");
+  const colors = new Set<string>();
+  for (const [id, name] of [
+    ["roam", "Roam"],
+    ["frost", mobile ? "ฟรอสต์" : "Frost"],
+    ["dune", mobile ? "เนินทราย" : "Dune"],
+    ["plum", mobile ? "พลัม" : "Plum"],
+  ]) {
+    const option = choice(name);
+    if (mobile) await option.tap();
+    else if (id !== "roam") {
+      await group.getByRole("radio", { checked: true }).press("ArrowRight");
+    }
+    await expect(option).toBeChecked();
+    await expect(root).toHaveAttribute("data-palette", id);
+    for (const mode of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: mode });
+      await expect(root).toHaveAttribute("data-theme", mode);
+      colors.add(
+        await page.evaluate(() =>
+          getComputedStyle(document.documentElement).getPropertyValue("--page"),
+        ),
+      );
+    }
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(page.viewportSize()!.width);
+  }
+  expect(colors.size).toBe(8);
+  await expect(
+    page.getByRole("radio", { name: mobile ? "ตามระบบ" : "System" }),
+  ).toBeChecked();
+  await page.screenshot({
+    path: testInfo.outputPath("color-palette-settings.png"),
+  });
+
+  const other = await context.newPage();
+  await other.goto("/");
+  await expect(other.locator("html")).toHaveAttribute("data-palette", "plum");
+  await other.evaluate(() => localStorage.setItem("paikan-palette", "frost"));
+  await expect(root).toHaveAttribute("data-palette", "frost");
+  await expect(choice(mobile ? "ฟรอสต์" : "Frost")).toBeChecked();
+  await other.close();
+  await page.reload();
+  await expect(root).toHaveAttribute("data-palette", "frost");
+  await expect(root).toHaveAttribute("data-theme", "dark");
+  expect(
+    await page.evaluate(() => localStorage.getItem("paikan-theme")),
+  ).toBeNull();
+});
+
 test("captures dark trip tabs and light preview without horizontal overflow", async ({
   page,
 }, testInfo) => {
@@ -3757,6 +3840,9 @@ test("captures dark trip tabs and light preview without horizontal overflow", as
   await installFixture(page);
   await page.goto("/");
   await openTrip(page);
+  const pageTitle = page.getByRole("heading", { level: 1 });
+  await expect(pageTitle).toHaveCount(1);
+  await expect(pageTitle).toHaveText("Bangkok Weekend");
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   const activity = page.locator(".activity");
@@ -4086,7 +4172,9 @@ test("trip tabs dock on mobile and stay inline on desktop", async ({
     ).toHaveCount(1);
   }
   const workspace = page.locator(".trip-workspace");
-  const heading = await workspace.locator(":scope > h2").boundingBox();
+  const heading = await workspace
+    .getByRole("heading", { level: 1 })
+    .boundingBox();
   const metadata = await workspace.locator(":scope > p").boundingBox();
   expect(metadata!.y).toBeGreaterThanOrEqual(heading!.y + heading!.height);
   expect(metadata!.y - heading!.y - heading!.height).toBeLessThan(4);

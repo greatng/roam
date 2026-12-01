@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import { palettes } from "../src/shared/palette";
 
 const css = readFileSync("src/style.css", "utf8");
 
@@ -53,10 +54,22 @@ const boundaryPairs = [
 ];
 
 const light = palette(":root");
-it.each([
-  ["light", light],
-  ["dark", { ...light, ...palette(':root[data-theme="dark"]') }],
-] as const)("%s semantic pairs meet WCAG AA contrast", (_theme, colors) => {
+const cases = palettes.flatMap(({ id }) =>
+  (["light", "dark"] as const).map(
+    (mode) =>
+      [
+        `${id} ${mode}`,
+        {
+          ...light,
+          ...(mode === "dark" ? palette(':root[data-theme="dark"]') : {}),
+          ...(id === "roam"
+            ? {}
+            : palette(`:root[data-palette="${id}"][data-theme="${mode}"]`)),
+        },
+      ] as const,
+  ),
+);
+it.each(cases)("%s semantic pairs meet WCAG AA contrast", (_theme, colors) => {
   for (const [pairs, minimum] of [
     [textPairs, 4.5],
     [boundaryPairs, 3],

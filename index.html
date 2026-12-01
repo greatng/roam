@@ -5,12 +5,16 @@
     <script>
       (() => {
         let theme = null;
+        let palette = "roam";
         try {
           const stored = localStorage.getItem("paikan-theme");
           if (stored === "light" || stored === "dark") theme = stored;
+          const savedPalette = localStorage.getItem("paikan-palette");
+          if (["frost", "dune", "plum"].includes(savedPalette)) palette = savedPalette;
         } catch {}
         theme ??= matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
         document.documentElement.dataset.theme = theme;
+        document.documentElement.dataset.palette = palette;
         document.documentElement.style.colorScheme = theme;
       })();
     </script>
