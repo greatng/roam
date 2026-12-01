@@ -339,14 +339,25 @@ export function ReceiptAttachment({
   return (
     <details
       class="receipt-attachment"
-      onToggle={(event) =>
-        setExpanded((event.currentTarget as HTMLDetailsElement).open)
-      }
+      onToggle={(event) => {
+        const open = event.currentTarget.open;
+        setExpanded(open);
+        if (open && receipt?.status === "ready") {
+          setError("");
+          setViewAttempt((attempt) => attempt + 1);
+        } else if (!open) {
+          setViewAttempt(0);
+        }
+      }}
     >
       <summary>
         {receipt?.status === "ready"
-          ? tr(thai, "Receipt photo", "รูปใบเสร็จ")
-          : tr(thai, "Attach receipt", "แนบใบเสร็จ")}
+          ? expanded
+            ? tr(thai, "Hide receipt", "ซ่อนใบเสร็จ")
+            : tr(thai, "View receipt", "ดูใบเสร็จ")
+          : receipt?.status === "pending"
+            ? tr(thai, "Receipt upload pending", "ใบเสร็จยังอัปโหลดไม่เสร็จ")
+            : tr(thai, "Attach receipt", "แนบใบเสร็จ")}
       </summary>
       <div class="receipt-attachment__body">
         {receiptQuery.isLoading && (
@@ -404,7 +415,7 @@ export function ReceiptAttachment({
             onChange={chooseFile}
           />
         )}
-        {receipt?.status === "ready" && (
+        {expanded && receipt?.status === "ready" && (!viewAttempt || error) && (
           <Button
             type="button"
             size="small"
@@ -419,6 +430,14 @@ export function ReceiptAttachment({
             {tr(thai, "View receipt", "ดูใบเสร็จ")}
           </Button>
         )}
+        {receipt?.status === "ready" &&
+          viewAttempt > 0 &&
+          !savedUrl &&
+          !error && (
+            <p role="status">
+              {tr(thai, "Loading receipt…", "กำลังโหลดใบเสร็จ…")}
+            </p>
+          )}
         {notice && <p role="status">{notice}</p>}
         {savedUrl && receipt?.status === "ready" && (
           <img

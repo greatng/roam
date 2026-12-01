@@ -262,6 +262,14 @@ export function TripActivity({
   const [compressingExpensePhoto, setCompressingExpensePhoto] = useState(false);
   const [savingExpense, setSavingExpense] = useState(false);
   const [expenseActionBusy, setExpenseActionBusy] = useState(false);
+  const [settlementBusy, setSettlementBusy] = useState(false);
+  const settlementInFlight = useRef(false);
+  const settlementAttempts = useRef(new Map<string, string>());
+  const [expenseToCorrect, setExpenseToCorrect] = useState<string | null>(null);
+  const correctionForm = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (expenseToCorrect) revealEditor(correctionForm.current);
+  }, [expenseToCorrect]);
   const approved = members.filter(
     (m) => m.trip_id === trip.id && m.status === "approved",
   );
@@ -479,8 +487,9 @@ export function TripActivity({
   const selectedStay = tonightQuery.data?.stays
     ? stayForDate(tonightQuery.data.stays, selectedDay)
     : undefined;
+  const settlementKey = ["settlements", uid, trip.id];
   const settlementsQuery = useQuery({
-    queryKey: ["settlements", uid, trip.id],
+    queryKey: settlementKey,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("settlements")
@@ -562,7 +571,45 @@ export function TripActivity({
           ),
     [tripMembers, expenses, settlementsQuery.data, serverBalancesQuery.data],
   );
-  const settlements = suggestSettlements(balances);
+  const balancesAvailable =
+    serverBalancesQuery.data != null ||
+    (expensesQuery.data != null && settlementsQuery.data != null);
+  const pendingSettlements =
+    settlementsQuery.data?.filter(
+      (settlement) => settlement.status === "pending",
+    ) ?? [];
+  const settlements = suggestSettlements(balances).filter(
+    (suggestion) =>
+      !pendingSettlements.some(
+        (pending) =>
+          pending.from_member_id === suggestion.from &&
+          pending.to_member_id === suggestion.to,
+      ),
+  );
+  function balanceLabel(value: bigint) {
+    if (value === 0n) return tr("Settled up", "ชำระครบแล้ว");
+    const amount = formatMinor(
+      value < 0n ? -value : value,
+      trip.base_currency,
+      thai ? "th-TH" : "en",
+    );
+    return value < 0n
+      ? tr(`Owes ${amount}`, `ต้องจ่าย ${amount}`)
+      : tr(`Is owed ${amount}`, `จะได้รับคืน ${amount}`);
+  }
+  function settlementLabel(from: string, to: string, amount: string | bigint) {
+    return (
+      <>
+        {tripMembers.find((member) => member.id === from)?.display_name}{" "}
+        {tr("pays", "จ่ายให้")}{" "}
+        {tripMembers.find((member) => member.id === to)?.display_name}
+        {" · "}
+        <strong>
+          {formatMinor(amount, trip.base_currency, thai ? "th-TH" : "en")}
+        </strong>
+      </>
+    );
+  }
   const refreshOutbox = async () => {
     const rows = await pendingOperations(uid, trip.id);
     setOutbox(rows);
@@ -796,25 +843,52 @@ export function TripActivity({
     to: string,
     amountMinor: bigint,
   ) {
-    const { error } = await supabase.rpc("record_settlement", {
-      p_trip_id: trip.id,
-      p_from_member_id: from,
-      p_to_member_id: to,
-      p_amount_minor: amountMinor.toString(),
-      p_operation_id: id(),
-    });
-    setNotice(
-      error
-        ? tr(
+    if (settlementInFlight.current) return;
+    settlementInFlight.current = true;
+    setSettlementBusy(true);
+    const attemptKey = `${from}:${to}:${amountMinor}`;
+    const operationId = settlementAttempts.current.get(attemptKey) ?? id();
+    settlementAttempts.current.set(attemptKey, operationId);
+    try {
+      const { data, error } = await supabase.rpc("record_settlement", {
+        p_trip_id: trip.id,
+        p_from_member_id: from,
+        p_to_member_id: to,
+        p_amount_minor: amountMinor.toString(),
+        p_operation_id: operationId,
+      });
+      if (error) {
+        setNotice(
+          tr(
             `Could not record payment: ${error.message}`,
             `บันทึกการชำระไม่สำเร็จ: ${error.message}`,
-          )
-        : tr(
-            "Payment recorded as pending confirmation.",
-            "บันทึกการชำระแล้ว รอการยืนยัน",
           ),
-    );
-    if (!error) window.dispatchEvent(new Event("travelmate-data-updated"));
+        );
+        return;
+      }
+      const recorded = data as Settlement;
+      if (recorded?.id) {
+        queryClient.setQueryData<Settlement[]>(
+          settlementKey,
+          (previous = []) => [
+            ...previous.filter((settlement) => settlement.id !== recorded.id),
+            { ...recorded, amount_minor: amountMinor.toString() },
+          ],
+        );
+      }
+      setNotice(
+        tr(
+          "Payment recorded. Awaiting confirmation.",
+          "บันทึกการโอนแล้ว รอผู้รับยืนยัน",
+        ),
+      );
+      await settlementsQuery.refetch();
+      settlementAttempts.current.delete(attemptKey);
+      window.dispatchEvent(new Event("travelmate-data-updated"));
+    } finally {
+      settlementInFlight.current = false;
+      setSettlementBusy(false);
+    }
   }
   async function confirmSettlement(settlementId: string) {
     const { error } = await supabase.rpc("confirm_settlement", {
@@ -1000,6 +1074,13 @@ export function TripActivity({
       setExpenseActionBusy(false);
     }
   }
+  function closeExpenseCorrection(expenseId: string) {
+    setExpenseToCorrect(null);
+    document
+      .getElementById(`expense-${expenseId}`)
+      ?.querySelector<HTMLButtonElement>("[aria-haspopup='menu']")
+      ?.focus();
+  }
   async function correctExpense(e: Event, expense: Expense) {
     e.preventDefault();
     const f = new FormData(e.currentTarget as HTMLFormElement);
@@ -1036,6 +1117,7 @@ export function TripActivity({
         p_expense_time: f.get("expenseTime") || null,
       });
       if (error) throw error;
+      closeExpenseCorrection(expense.id);
       setNotice(tr("Expense corrected.", "แก้ไขค่าใช้จ่ายแล้ว"));
       await Promise.all([
         expensesQuery.refetch(),
@@ -1773,7 +1855,7 @@ export function TripActivity({
             )}
         </>
       ) : tab === "expenses" ? (
-        <>
+        <div class="expenses-workspace">
           <details
             class="expense-entry"
             open={expenseDraft.restored || undefined}
@@ -1796,23 +1878,18 @@ export function TripActivity({
             }}
           >
             <summary
+              class="app-button app-button--primary app-button--square button-size-small"
               onClick={(event) => {
                 revealExpenseOnOpen.current =
                   !event.currentTarget.closest("details")?.open;
               }}
             >
-              {tr("Add shared expense", "เพิ่มค่าใช้จ่ายส่วนกลาง")}
+              <ActionIcon kind="add" />
+              <span>{tr("Add expense", "เพิ่มค่าใช้จ่าย")}</span>
             </summary>
-            <h3>{tr("Add shared expense", "เพิ่มค่าใช้จ่ายส่วนกลาง")}</h3>
-            <p>
-              {tr(
-                "Enter the amount in the trip currency. Splits use the smallest currency unit; any remainder goes to the first selected traveler.",
-                "กรอกจำนวนเงินในสกุลเงินของทริป หากหารไม่ลงตัว ระบบจะบวกเศษให้ผู้เดินทางคนแรกที่เลือก",
-              )}
-            </p>
             <form
               ref={expenseDraft.form}
-              class="editor-panel"
+              class="editor-panel expense-editor"
               tabIndex={-1}
               onSubmit={saveExpense}
               onInput={() => {
@@ -1847,35 +1924,12 @@ export function TripActivity({
                 />
               </label>
               <label>
-                {tr("Date (optional)", "วันที่ (ไม่บังคับ)")}
-                <input
-                  name="expenseDate"
-                  type="date"
-                  defaultValue={tripDateAt(new Date(), destinationTimezone)}
-                  onInput={(event) => {
-                    expenseDateEdited.current = true;
-                    const time = event.currentTarget.form?.elements.namedItem(
-                      "expenseTime",
-                    ) as HTMLInputElement | null;
-                    if (time) {
-                      time.disabled = !event.currentTarget.value;
-                      if (!event.currentTarget.value) time.value = "";
-                    }
-                  }}
-                />
-              </label>
-              <label>
-                {tr(
-                  "Time (optional, requires date)",
-                  "เวลา (ไม่บังคับ ต้องเลือกวันที่ก่อน)",
-                )}
-                <input name="expenseTime" type="time" />
-              </label>
-              <label>
                 {tr("Paid by", "ผู้จ่าย")}
                 <select name="payer" required>
                   {approved.map((m) => (
-                    <option value={m.id}>{m.display_name}</option>
+                    <option value={m.id} selected={m.id === me?.id}>
+                      {m.display_name}
+                    </option>
                   ))}
                 </select>
               </label>
@@ -1892,6 +1946,44 @@ export function TripActivity({
                   </label>
                 ))}
               </fieldset>
+              <details class="expense-extra">
+                <summary>
+                  {tr("How the split is rounded", "ระบบปัดเศษส่วนแบ่งอย่างไร")}
+                </summary>
+                <p>
+                  {tr(
+                    "If the amount does not split evenly, the first selected traveler covers the remainder.",
+                    "หากหารไม่ลงตัว ระบบจะบวกเศษให้ผู้เดินทางคนแรกที่เลือก",
+                  )}
+                </p>
+              </details>
+              <div class="expense-date-fields">
+                <label>
+                  {tr("Date (optional)", "วันที่ (ไม่บังคับ)")}
+                  <input
+                    name="expenseDate"
+                    type="date"
+                    defaultValue={tripDateAt(new Date(), destinationTimezone)}
+                    onInput={(event) => {
+                      expenseDateEdited.current = true;
+                      const time = event.currentTarget.form?.elements.namedItem(
+                        "expenseTime",
+                      ) as HTMLInputElement | null;
+                      if (time) {
+                        time.disabled = !event.currentTarget.value;
+                        if (!event.currentTarget.value) time.value = "";
+                      }
+                    }}
+                  />
+                </label>
+                <label>
+                  {tr(
+                    "Time (optional, requires date)",
+                    "เวลา (ไม่บังคับ ต้องเลือกวันที่ก่อน)",
+                  )}
+                  <input name="expenseTime" type="time" />
+                </label>
+              </div>
               {expenseDraft.error && <p role="alert">{expenseDraft.error}</p>}
               <ReceiptDraftPicker
                 photo={expensePhoto}
@@ -1906,6 +1998,7 @@ export function TripActivity({
                 }
               />
               <Button
+                size="small"
                 disabled={
                   !expenseDraft.ready ||
                   savingExpense ||
@@ -1917,90 +2010,120 @@ export function TripActivity({
               </Button>
             </form>
           </details>
-          <h3>{tr("Balances", "ยอดคงเหลือ")}</h3>
-          {tripMembers.map((m) => {
-            const value = balances.get(m.id) ?? 0n;
-            return (
-              <p class="balance" key={m.id}>
-                {m.display_name}
-                {m.status !== "approved"
-                  ? ` (${tr("removed", "ถูกนำออกจากทริปแล้ว")})`
-                  : ""}
-                :{" "}
-                <strong>
-                  {value > 0n
-                    ? tr("is owed", "จะได้รับคืน")
-                    : value < 0n
-                      ? tr("owes", "ต้องจ่าย")
-                      : tr("settled", "ชำระครบแล้ว")}{" "}
-                  {formatMinor(
-                    value < 0n ? -value : value,
-                    trip.base_currency,
-                    thai ? "th-TH" : "en",
-                  )}
-                </strong>
-              </p>
-            );
-          })}
-          {settlements.length > 0 && (
+          {me && (
+            <section class="expense-personal">
+              <h3>{tr("Your balance", "ยอดของคุณ")}</h3>
+              {balancesAvailable ? (
+                <p>{balanceLabel(balances.get(me.id) ?? 0n)}</p>
+              ) : (
+                <p role="status" class="expense-meta">
+                  {expensesQuery.isError || settlementsQuery.isError
+                    ? tr("Balance unavailable", "ยังดูยอดไม่ได้")
+                    : tr("Loading balance…", "กำลังโหลดยอด…")}
+                </p>
+              )}
+            </section>
+          )}
+          {balancesAvailable && (
+            <details class="expense-extra">
+              <summary>{tr("Group balances", "ยอดของแต่ละคน")}</summary>
+              <ul class="expense-balances">
+                {tripMembers.map((member) => (
+                  <li key={member.id}>
+                    <span>
+                      {member.display_name}
+                      {member.status !== "approved"
+                        ? ` (${tr("removed", "ถูกนำออกจากทริปแล้ว")})`
+                        : ""}
+                    </span>
+                    <span>{balanceLabel(balances.get(member.id) ?? 0n)}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {(settlements.length > 0 || pendingSettlements.length > 0) && (
             <>
-              <h3>{tr("Suggested settlements", "รายการโอนเงินที่แนะนำ")}</h3>
-              {settlements.map((s) => (
-                <p>
-                  {tripMembers.find((m) => m.id === s.from)?.display_name}{" "}
-                  {tr("pays", "จ่ายให้")}{" "}
-                  {tripMembers.find((m) => m.id === s.to)?.display_name}:{" "}
-                  {formatMinor(
-                    s.amountMinor,
-                    trip.base_currency,
-                    thai ? "th-TH" : "en",
-                  )}{" "}
-                  {(organizer || me?.id === s.from) && (
-                    <Button
-                      type="button"
-                      onClick={() =>
-                        void recordSettlement(s.from, s.to, s.amountMinor)
-                      }
-                    >
-                      {tr("Record payment", "บันทึกการชำระ")}
-                    </Button>
+              <h3>{tr("Settlements", "การโอนเงินระหว่างสมาชิก")}</h3>
+              {settlements.length > 0 && (
+                <p class="expense-meta">
+                  {tr(
+                    "Transfer the money outside Roam, then record it here.",
+                    "โอนเงินนอก Roam ก่อน แล้วจึงกลับมาบันทึกที่นี่",
                   )}
                 </p>
-              ))}
+              )}
+              <ul class="expense-settlements">
+                {settlements.map((suggestion) => (
+                  <li key={`${suggestion.from}:${suggestion.to}`}>
+                    <span>
+                      {settlementLabel(
+                        suggestion.from,
+                        suggestion.to,
+                        suggestion.amountMinor,
+                      )}
+                    </span>
+                    {trip.status === "active" &&
+                      !offline &&
+                      (organizer || me?.id === suggestion.from) && (
+                        <Button
+                          type="button"
+                          size="small"
+                          appearance="secondary"
+                          disabled={settlementBusy}
+                          onClick={() =>
+                            void recordSettlement(
+                              suggestion.from,
+                              suggestion.to,
+                              suggestion.amountMinor,
+                            )
+                          }
+                        >
+                          {tr(
+                            "Record completed transfer",
+                            "บันทึกการโอนที่ทำแล้ว",
+                          )}
+                        </Button>
+                      )}
+                  </li>
+                ))}
+                {pendingSettlements.map((payment) => (
+                  <li key={payment.id}>
+                    <div>
+                      <span>
+                        {settlementLabel(
+                          payment.from_member_id,
+                          payment.to_member_id,
+                          payment.amount_minor,
+                        )}
+                      </span>
+                      <p class="expense-meta">
+                        {tr("Awaiting confirmation", "รอผู้รับยืนยัน")}
+                      </p>
+                    </div>
+                    {trip.status === "active" &&
+                      !offline &&
+                      (organizer ||
+                        me?.id === payment.to_member_id ||
+                        tripMembers.some(
+                          (member) =>
+                            member.id === payment.to_member_id &&
+                            member.managed_by_user_id === uid,
+                        )) && (
+                        <Button
+                          type="button"
+                          size="small"
+                          appearance="secondary"
+                          onClick={() => void confirmSettlement(payment.id)}
+                        >
+                          {tr("Confirm received", "ยืนยันว่าได้รับเงินแล้ว")}
+                        </Button>
+                      )}
+                  </li>
+                ))}
+              </ul>
             </>
           )}
-          {(settlementsQuery.data as Settlement[] | undefined)
-            ?.filter((s) => s.status === "pending")
-            .map((s) => (
-              <p class="pending">
-                {
-                  tripMembers.find((m) => m.id === s.from_member_id)
-                    ?.display_name
-                }{" "}
-                {tr("paid", "ชำระแล้ว")}{" "}
-                {tripMembers.find((m) => m.id === s.to_member_id)?.display_name}
-                :{" "}
-                {formatMinor(
-                  s.amount_minor,
-                  trip.base_currency,
-                  thai ? "th-TH" : "en",
-                )}{" "}
-                · {tr("Awaiting confirmation", "รอการยืนยัน")}
-                {(organizer ||
-                  me?.id === s.to_member_id ||
-                  tripMembers.some(
-                    (m) =>
-                      m.id === s.to_member_id && m.managed_by_user_id === uid,
-                  )) && (
-                  <Button
-                    type="button"
-                    onClick={() => void confirmSettlement(s.id)}
-                  >
-                    {tr("Confirm received", "ยืนยันว่าได้รับแล้ว")}
-                  </Button>
-                )}
-              </p>
-            ))}
           <h3>{tr("Recent expenses", "ค่าใช้จ่ายล่าสุด")}</h3>
           {organizer && receiptCleanupsQuery.isError && (
             <p role="alert">
@@ -2038,41 +2161,87 @@ export function TripActivity({
           )}
           {expenses.length ? (
             expenses.map((e) => (
-              <article class="stop" key={e.id}>
-                <strong>{e.description}</strong>
-                <p>
-                  {
-                    approved.find((m) => m.id === e.paid_by_member_id)
-                      ?.display_name
-                  }{" "}
-                  ·{" "}
-                  {formatMinor(
-                    e.amount_minor,
-                    e.currency,
-                    thai ? "th-TH" : "en",
-                  )}
-                </p>
-                {(e.expense_date || e.expense_time) && (
-                  <p>
-                    {e.expense_date}
-                    {e.expense_time ? ` · ${e.expense_time.slice(0, 5)}` : ""}
-                  </p>
-                )}
-                {e.shares?.map((s) => (
-                  <small>
-                    {
-                      approved.find((m) => m.id === s.trip_member_id)
-                        ?.display_name
-                    }
-                    :{" "}
+              <article
+                class="stop expense-record"
+                id={`expense-${e.id}`}
+                key={e.id}
+              >
+                <div class="expense-record-heading">
+                  <h4>{e.description}</h4>
+                  <strong>
                     {formatMinor(
-                      s.owed_minor,
+                      e.amount_minor,
                       e.currency,
                       thai ? "th-TH" : "en",
-                    )}{" "}
-                    ·{" "}
-                  </small>
-                ))}
+                    )}
+                  </strong>
+                  {organizer && !senior && trip.status === "active" && (
+                    <OverflowMenu
+                      label={tr(
+                        `Options for ${e.description}`,
+                        `ตัวเลือกสำหรับ ${e.description}`,
+                      )}
+                      items={[
+                        {
+                          label: tr("Correct expense", "แก้ไขค่าใช้จ่าย"),
+                          onSelect: () => setExpenseToCorrect(e.id),
+                        },
+                        {
+                          label: tr("Delete expense", "ลบค่าใช้จ่าย"),
+                          danger: true,
+                          onSelect: () => {
+                            if (!expenseActionBusy) void deleteExpense(e);
+                          },
+                        },
+                      ]}
+                    />
+                  )}
+                </div>
+                <p class="expense-meta">
+                  {tr("Paid by", "ผู้จ่าย")}:{" "}
+                  {tripMembers.find((m) => m.id === e.paid_by_member_id)
+                    ?.display_name ?? tr("Unknown", "ไม่ทราบ")}
+                  {e.expense_date && (
+                    <>
+                      {" · "}
+                      <time dateTime={e.expense_date}>
+                        {formatDateLabel(e.expense_date, thai ? "th-TH" : "en")}
+                      </time>
+                    </>
+                  )}
+                  {e.expense_time && (
+                    <>
+                      {" · "}
+                      {e.expense_time.slice(0, 5)}
+                    </>
+                  )}
+                </p>
+                {!!e.shares?.length && (
+                  <details class="expense-extra">
+                    <summary>
+                      {tr("Split details", "รายละเอียดการหาร")} (
+                      {e.shares.length})
+                    </summary>
+                    <ul class="expense-balances">
+                      {e.shares.map((share) => (
+                        <li key={share.trip_member_id}>
+                          <span>
+                            {tripMembers.find(
+                              (m) => m.id === share.trip_member_id,
+                            )?.display_name ?? tr("Unknown", "ไม่ทราบ")}
+                          </span>
+                          <span>
+                            {formatMinor(
+                              share.owed_minor,
+                              e.currency,
+                              thai ? "th-TH" : "en",
+                            )}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
                 {expenseRevisionsQuery.data?.filter(
                   (revision) => revision.expense_id === e.id,
                 ).length ? (
@@ -2126,18 +2295,6 @@ export function TripActivity({
                       })}
                   </details>
                 ) : null}
-                {organizer && !senior && trip.status === "active" && (
-                  <IconButton
-                    appearance="tertiary"
-                    class="danger"
-                    aria-label={tr("Delete expense", "ลบค่าใช้จ่าย")}
-                    title={tr("Delete expense", "ลบค่าใช้จ่าย")}
-                    disabled={expenseActionBusy}
-                    onClick={() => void deleteExpense(e)}
-                  >
-                    <ActionIcon kind="remove" />
-                  </IconButton>
-                )}
                 <ReceiptAttachment
                   expenseId={e.id}
                   tripId={trip.id}
@@ -2146,14 +2303,15 @@ export function TripActivity({
                   thai={thai}
                   active={trip.status === "active"}
                 />
-                {organizer && !senior && (
-                  <details onToggle={revealOpenEditor}>
-                    <summary>
-                      {tr("Correct expense", "แก้ไขค่าใช้จ่าย")}
-                    </summary>
+                {organizer &&
+                  !senior &&
+                  trip.status === "active" &&
+                  expenseToCorrect === e.id && (
                     <form
-                      class="editor-panel"
+                      ref={correctionForm}
+                      class="editor-panel expense-editor expense-correction"
                       tabIndex={-1}
+                      aria-label={tr("Correct expense", "แก้ไขค่าใช้จ่าย")}
                       onSubmit={(event) => void correctExpense(event, e)}
                     >
                       <label>
@@ -2243,16 +2401,36 @@ export function TripActivity({
                           disabled={!e.expense_date}
                         />
                       </label>
-                      <Button>{tr("Save correction", "บันทึกการแก้ไข")}</Button>
+                      <div class="expense-editor-actions">
+                        <Button size="small">
+                          {tr("Save correction", "บันทึกการแก้ไข")}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="small"
+                          appearance="secondary"
+                          onClick={() => closeExpenseCorrection(e.id)}
+                        >
+                          {tr("Cancel", "ยกเลิก")}
+                        </Button>
+                      </div>
                     </form>
-                  </details>
-                )}
+                  )}
               </article>
             ))
           ) : (
-            <p>{tr("No expenses yet.", "ยังไม่มีค่าใช้จ่าย")}</p>
+            <p role="status">
+              {expensesQuery.isLoading
+                ? tr("Loading expenses…", "กำลังโหลดค่าใช้จ่าย…")
+                : expensesQuery.isError
+                  ? tr(
+                      "Expenses could not be loaded.",
+                      "โหลดค่าใช้จ่ายไม่สำเร็จ",
+                    )
+                  : tr("No expenses yet.", "ยังไม่มีค่าใช้จ่าย")}
+            </p>
           )}
-        </>
+        </div>
       ) : (
         <>
           <h3>{tr("Trip details", "รายละเอียดทริป")}</h3>

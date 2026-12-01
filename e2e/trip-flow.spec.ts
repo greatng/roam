@@ -814,7 +814,8 @@ for (const { currency, valid, invalid, minor, corrected, correctedMinor } of [
     const expense = page
       .locator("article.stop")
       .filter({ hasText: `Currency test ${currency}` });
-    await expense.getByText("Correct expense", { exact: true }).click();
+    await expense.getByRole("button", { name: /Options for/ }).click();
+    await expense.getByRole("menuitem", { name: "Correct expense" }).click();
     const correction = expense.locator("form");
     const correctionAmount = correction.getByLabel(`Amount (${currency})`);
     expect(
@@ -951,6 +952,139 @@ test("keeps a pending receipt retryable without duplicating metadata, and preser
   expect(fixtureState.getReceipts()).toMatchObject([
     { status: "ready", expense_id: "expense-1" },
   ]);
+});
+
+test("records an external transfer once and replaces the suggestion with pending status", async ({
+  page,
+}) => {
+  await installFixture(page, { participant: true, seedReceipt: true });
+  let recorded: Record<string, unknown> | undefined;
+  let calls = 0;
+  let release = () => {};
+  const responseReady = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/rest/v1/settlements?*", (route) =>
+    route.fulfill({ json: recorded ? [recorded] : [] }),
+  );
+  await page.route("**/rest/v1/rpc/record_settlement", async (route) => {
+    calls++;
+    const request = route.request().postDataJSON();
+    expect(request).toMatchObject({
+      p_from_member_id: bob,
+      p_to_member_id: alice,
+      p_amount_minor: "450",
+    });
+    await responseReady;
+    recorded = {
+      id: "payment-pending",
+      from_member_id: bob,
+      to_member_id: alice,
+      amount_minor: "450",
+      status: "pending",
+    };
+    await route.fulfill({ json: recorded });
+  });
+  await page.goto("/");
+  await openTrip(page);
+  await page.getByRole("button", { name: "Expenses", exact: true }).click();
+  await expect(page.locator(".expense-personal")).toContainText(
+    "Owes 4.50 THB",
+  );
+  const transfer = page.getByRole("button", {
+    name: "Record completed transfer",
+  });
+  await transfer.click();
+  await expect(transfer).toBeDisabled();
+  await expect.poll(() => calls).toBe(1);
+  release();
+  await expect(transfer).toHaveCount(0);
+  await expect(page.locator(".expense-settlements")).toContainText(
+    "Awaiting confirmation",
+  );
+
+  const row = page
+    .locator(".expense-record")
+    .filter({ hasText: "Airport taxi" });
+  await row.locator(".receipt-attachment > summary").click();
+  await expect(
+    row.getByRole("img", { name: "Saved receipt photo" }),
+  ).toBeVisible();
+
+  const editor = page.locator(".expense-entry");
+  await editor.getByText("Add expense", { exact: true }).click();
+  await expect(editor.getByLabel("Paid by")).toHaveValue(bob);
+});
+
+test("expense actions and cards keep consistent dimensions in both languages and themes", async ({
+  page,
+}, testInfo) => {
+  if (testInfo.project.use.hasTouch) {
+    await page.setViewportSize({ width: 320, height: 650 });
+  }
+  await installFixture(page, { seedReceipt: true });
+  await page.goto("/");
+  await openTrip(page);
+  await page.getByRole("button", { name: "Expenses", exact: true }).click();
+  const workspace = page.locator(".expenses-workspace");
+  const primary = workspace.locator(".expense-entry > summary");
+  await primary.press("Enter");
+  await expect(workspace.locator(".expense-editor")).toBeVisible();
+
+  for (const thai of [false, true]) {
+    if (thai) await page.getByRole("button", { name: "ไทย / English" }).click();
+    for (const mode of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: mode });
+      await expect(page.locator("html")).toHaveAttribute("data-theme", mode);
+      const metrics = await workspace.evaluate((root) => {
+        const actions = root.querySelectorAll(
+          ".expense-entry > summary, .expense-editor button, .expense-settlements button",
+        );
+        const cards = Array.from(
+          root.querySelectorAll(
+            ".expense-entry, .expense-personal, .expense-record",
+          ),
+        );
+        const metadata = root.querySelector(".expense-meta")!;
+        const disclosure = root.querySelector(
+          ".expense-record .expense-extra > summary",
+        )!;
+        return {
+          actions: Array.from(actions, (action) => {
+            const style = getComputedStyle(action);
+            return {
+              height: action.getBoundingClientRect().height,
+              size: style.fontSize,
+              weight: style.fontWeight,
+              radius: style.borderRadius,
+            };
+          }),
+          cardInsets: cards.map(
+            (card) => getComputedStyle(card).paddingInlineStart,
+          ),
+          sameSecondaryType:
+            getComputedStyle(metadata).fontSize ===
+            getComputedStyle(disclosure).fontSize,
+          fits: document.documentElement.scrollWidth <= window.innerWidth,
+        };
+      });
+      expect(metrics.actions.length).toBeGreaterThanOrEqual(4);
+      expect(metrics.actions.every((action) => action.height >= 44)).toBe(true);
+      for (const key of ["size", "weight", "radius"] as const) {
+        expect(new Set(metrics.actions.map((action) => action[key])).size).toBe(
+          1,
+        );
+      }
+      expect(metrics.cardInsets).toHaveLength(3);
+      expect(new Set(metrics.cardInsets).size).toBe(1);
+      expect(metrics.sameSecondaryType).toBe(true);
+      expect(metrics.fits).toBe(true);
+      await workspace.screenshot({
+        path: testInfo.outputPath(`expenses-${thai ? "th" : "en"}-${mode}.png`),
+        style: "header, .activity-tabs { position: static !important; }",
+      });
+    }
+  }
 });
 
 test("creates an expense with a private receipt in one flow", async ({
@@ -1343,7 +1477,8 @@ test("organizer deletion cancellation does not write; confirmed deletion precede
     expect(dialog.message()).toContain("Recorded payments stay unchanged.");
     await dialog.dismiss();
   });
-  await expense.getByRole("button", { name: "Delete expense" }).click();
+  await expense.getByRole("button", { name: /Options for/ }).click();
+  await expense.getByRole("menuitem", { name: "Delete expense" }).click();
   await cancelPrompt;
   expect(
     fixture.getRpcCalls().filter((call) => call.fn === "delete_expense"),
@@ -1352,7 +1487,8 @@ test("organizer deletion cancellation does not write; confirmed deletion precede
     expect(dialog.message()).toContain("Recorded payments stay unchanged.");
     await dialog.accept();
   });
-  await expense.getByRole("button", { name: "Delete expense" }).click();
+  await expense.getByRole("button", { name: /Options for/ }).click();
+  await expense.getByRole("menuitem", { name: "Delete expense" }).click();
   await confirmPrompt;
   await expect
     .poll(() => fixture.getLifecycleEvents())
@@ -1385,7 +1521,8 @@ test("reports failed receipt cleanup and retries without restoring the deleted e
     expect(dialog.message()).toContain("Recorded payments stay unchanged.");
     await dialog.accept();
   });
-  await expense.getByRole("button", { name: "Delete expense" }).click();
+  await expense.getByRole("button", { name: /Options for/ }).click();
+  await expense.getByRole("menuitem", { name: "Delete expense" }).click();
   await confirmPrompt;
   await expect(
     page.locator(".pending").filter({ hasText: "Receipt cleanup pending" }),
@@ -1419,7 +1556,7 @@ for (const role of ["approved guest", "plan editor"] as const) {
       .locator("article.stop")
       .filter({ hasText: "Airport taxi" });
     await expect(
-      expense.getByRole("button", { name: "Delete expense" }),
+      expense.getByRole("button", { name: /Options for/ }),
     ).toHaveCount(0);
   });
 }
@@ -1650,8 +1787,11 @@ test("mocked enrolled itinerary and expense flow; keyboard and labels; preview c
   const addedExpense = page
     .locator("article.stop")
     .filter({ hasText: "Street food" });
-  await expect(addedExpense).toContainText("2026-11-02");
-  await addedExpense.getByText("Correct expense").click();
+  await expect(addedExpense.locator("time")).toHaveAttribute(
+    "datetime",
+    "2026-11-02",
+  );
+  await chooseOverflowAction(addedExpense, "Street food", "Correct expense");
   await addedExpense.getByLabel("Description").fill("Street food corrected");
   await addedExpense.getByLabel("Amount (THB)").fill("7.25");
   await addedExpense.getByLabel("Date (optional)").fill("2026-11-03");
