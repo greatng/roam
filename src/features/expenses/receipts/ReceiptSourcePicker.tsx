@@ -49,7 +49,7 @@ export function ReceiptSourcePicker({
       />
       <Button
         type="button"
-        size="medium"
+        size="small"
         appearance="secondary"
         disabled={disabled}
         onClick={() => void pick(fileInput.current)}
