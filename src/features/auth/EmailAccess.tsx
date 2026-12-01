@@ -80,8 +80,8 @@ export function EmailAccess({
       <p>
         {invitation
           ? t(
-              "Already have a Roam account? Use the same email address to access your trips on this device.",
-              "มีบัญชี Roam อยู่แล้วใช่ไหม ใช้อีเมลเดิมเพื่อเข้าถึงทริปของคุณบนอุปกรณ์นี้",
+              "Use a six-digit email code to create an account or sign in. Returning users can use the same email to access their approved trips. New trip requests still need the organizer’s approval.",
+              "ใช้รหัส 6 หลักทางอีเมลเพื่อสร้างบัญชีหรือลงชื่อเข้าใช้ หากมีบัญชีแล้ว ให้ใช้อีเมลเดิมเพื่อเข้าถึงทริปที่ได้รับอนุมัติ คำขอเข้าร่วมทริปใหม่ยังต้องรอผู้จัดอนุมัติ",
             )
           : t(
               guest

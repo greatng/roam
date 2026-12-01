@@ -2357,10 +2357,32 @@ test("returning user can sign in with email on an invitation", async ({
   if (thai) await page.setViewportSize({ width: 320, height: 568 });
   await page.emulateMedia({ colorScheme: thai ? "dark" : "light" });
   let joinAttempts = 0;
-  await page.route("**/rest/v1/**", (route) => route.fulfill({ json: [] }));
+  const approvedTrips = ["Bangkok Weekend", "Chiang Mai Weekend"].map(
+    (title, index) => ({
+      id: `approved-${index}`,
+      title,
+      start_date: "2026-11-01",
+      end_date: "2026-11-04",
+      timezone: "Asia/Bangkok",
+      base_currency: "THB",
+      status: "active",
+    }),
+  );
+  await page.route("**/rest/v1/**", (route) => {
+    const table = new URL(route.request().url()).pathname.split("/").pop();
+    const json =
+      table === "trips"
+        ? approvedTrips
+        : table === "trip_join_requests" && joinAttempts
+          ? [{ id: "new-request", auth_user_id: uid, status: "pending" }]
+          : [];
+    return route.fulfill({ json });
+  });
   await page.route("**/functions/v1/invite-gateway", async (route) => {
     joinAttempts++;
-    await route.abort();
+    expect(route.request().headers().authorization).toBe(`Bearer ${token}`);
+    expect(route.request().postDataJSON()).toMatchObject({ action: "redeem" });
+    await route.fulfill({ json: { status: "pending" } });
   });
   await page.route("**/auth/v1/otp", async (route) => {
     expect(route.request().postDataJSON()).toMatchObject({ email });
@@ -2424,6 +2446,32 @@ test("returning user can sign in with email on an invitation", async ({
     .click();
   await expect(page.getByText(email)).toBeVisible();
   expect(joinAttempts).toBe(0);
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
+  await expect(
+    page.getByText(
+      thai ? "ติดตั้ง Roam (ไม่บังคับ)" : "Install Roam (optional)",
+    ),
+  ).toHaveCount(0);
+  await page
+    .getByRole("textbox", { name: thai ? "ชื่อของคุณ" : "Your name" })
+    .fill("Traveler");
+  const join = page.getByRole("button", {
+    name: thai ? "ขอเข้าร่วม" : "Request to join",
+  });
+  if (thai) await join.tap();
+  else await join.click();
+  await expect(
+    page.getByText(thai ? "รอผู้จัดอนุมัติ" : "Waiting for organizer approval"),
+  ).toBeVisible();
+  const tripPicker = page.getByRole("region", {
+    name: thai ? "เลือกทริป" : "Choose a trip",
+  });
+  await expect(tripPicker.getByRole("button")).toHaveCount(2);
+  for (const trip of approvedTrips)
+    await expect(
+      tripPicker.getByRole("button", { name: new RegExp(trip.title) }),
+    ).toBeVisible();
+  expect(joinAttempts).toBe(1);
 });
 
 test("Thai guest entry fits the viewport and uses the dark theme", async ({

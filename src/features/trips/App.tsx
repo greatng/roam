@@ -478,28 +478,32 @@ export function App() {
                 {t("Your name", "ชื่อของคุณ")}
                 <input name="name" required maxLength={80} />
               </label>
-              <label class="guest-entry-acknowledgement">
-                <input type="checkbox" required />
-                {t(
-                  "I am using the browser or installed app I will keep using.",
-                  "ฉันกำลังใช้แอปหรือเบราว์เซอร์ที่จะใช้ต่อไป",
-                )}
-              </label>
+              {!canCreateTrip(user) && (
+                <label class="guest-entry-acknowledgement">
+                  <input type="checkbox" required />
+                  {t(
+                    "I am using the browser or installed app I will keep using.",
+                    "ฉันกำลังใช้แอปหรือเบราว์เซอร์ที่จะใช้ต่อไป",
+                  )}
+                </label>
+              )}
               <Button type="submit" disabled={busy}>
                 {t("Request to join", "ขอเข้าร่วม")}
               </Button>
             </form>
-            <details class="guest-install-help">
-              <summary>
-                {t("Install Roam (optional)", "ติดตั้ง Roam (ไม่บังคับ)")}
-              </summary>
-              <p>
-                {t(
-                  "If you plan to use Roam from your Home Screen, open this invitation in the installed app before requesting access. Sessions may differ between the app and browser.",
-                  "หากจะใช้ Roam จากหน้าจอโฮม ให้เปิดคำเชิญในแอปที่ติดตั้งแล้วค่อยขอเข้าร่วม เพราะแอปกับเบราว์เซอร์อาจใช้บัญชีคนละบัญชี",
-                )}
-              </p>
-            </details>
+            {!canCreateTrip(user) && (
+              <details class="guest-install-help">
+                <summary>
+                  {t("Install Roam (optional)", "ติดตั้ง Roam (ไม่บังคับ)")}
+                </summary>
+                <p>
+                  {t(
+                    "If you plan to use Roam from your Home Screen, open this invitation in the installed app before requesting access. Sessions may differ between the app and browser.",
+                    "หากจะใช้ Roam จากหน้าจอโฮม ให้เปิดคำเชิญในแอปที่ติดตั้งแล้วค่อยขอเข้าร่วม เพราะแอปกับเบราว์เซอร์อาจใช้บัญชีคนละบัญชี",
+                  )}
+                </p>
+              </details>
+            )}
           </section>
         ) : null}
         {!selectedId &&
