@@ -1,4 +1,5 @@
 import { Button } from "../../shared/ui/Button";
+import type { Ref } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import {
   confirmEmailCode,
@@ -8,10 +9,14 @@ import {
 
 export function EmailAccess({
   guest,
+  headingRef,
+  invitation = false,
   thai,
   onVerified,
 }: {
   guest: boolean;
+  headingRef?: Ref<HTMLHeadingElement>;
+  invitation?: boolean;
   thai: boolean;
   onVerified: () => void;
 }) {
@@ -70,18 +75,27 @@ export function EmailAccess({
   }
   return (
     <section aria-labelledby="email-access-title">
-      <h2 id="email-access-title">
-        {t("Create trips with your email", "สร้างทริปด้วยอีเมล")}
+      <h2 id="email-access-title" class="editor-panel" ref={headingRef}>
+        {invitation
+          ? t("Sign in with email", "ลงชื่อเข้าใช้ด้วยอีเมล")
+          : guest
+            ? t("Verify your email", "ยืนยันอีเมลของคุณ")
+            : t("Create trips with your email", "สร้างทริปด้วยอีเมล")}
       </h2>
       <p>
-        {t(
-          guest
-            ? "You can keep joining trips as a guest. Verify an email to create your own trips while keeping this guest identity."
-            : "Sign in with a six-digit email code to create and manage your trips. Travelers can join by QR as guests.",
-          guest
-            ? "คุณยังเข้าร่วมทริปในฐานะผู้เยี่ยมชมได้ หากต้องการสร้างทริปเอง ให้ยืนยันอีเมลกับบัญชีที่ใช้อยู่"
-            : "ใช้รหัส 6 หลักที่ส่งทางอีเมลเพื่อลงชื่อเข้าใช้และสร้างหรือจัดการทริป ผู้เดินทางสแกนคิวอาร์โค้ดเพื่อเข้าร่วมในฐานะผู้เยี่ยมชมได้",
-        )}
+        {invitation
+          ? t(
+              "Use a six-digit email code to create an account or sign in. Returning users can use the same email to access their approved trips. New trip requests still need the organizer’s approval.",
+              "ใช้รหัส 6 หลักทางอีเมลเพื่อสร้างบัญชีหรือลงชื่อเข้าใช้ หากมีบัญชีแล้ว ให้ใช้อีเมลเดิมเพื่อเข้าถึงทริปที่ได้รับอนุมัติ คำขอเข้าร่วมทริปใหม่ยังต้องรอผู้จัดอนุมัติ",
+            )
+          : t(
+              guest
+                ? "Verify an email to keep this account and its trips across devices. You’ll also be able to create your own trips."
+                : "Sign in with a six-digit email code to create and manage your trips. Travelers can join by QR as guests.",
+              guest
+                ? "ยืนยันอีเมลเพื่อใช้บัญชีนี้และเข้าถึงทริปเดิมบนอุปกรณ์อื่นได้ คุณจะสร้างทริปเองได้ด้วย"
+                : "ใช้รหัส 6 หลักที่ส่งทางอีเมลเพื่อลงชื่อเข้าใช้และสร้างหรือจัดการทริป ผู้เดินทางสแกนคิวอาร์โค้ดเพื่อเข้าร่วมในฐานะผู้เยี่ยมชมได้",
+            )}
       </p>
       {error && <p role="alert">{error}</p>}
       {enrollment ? (

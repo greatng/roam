@@ -70,6 +70,7 @@ export function App() {
     : null;
   const qrPanel = useRef<HTMLElement>(null);
   const [route, setRoute] = useState(location.hash);
+  const isInvitation = route.startsWith("#/join/");
   const [invitationError, setInvitationError] = useState<
     "empty" | "invalid" | null
   >(null);
@@ -83,7 +84,14 @@ export function App() {
     focusTripHeading.current = false;
     revealEditor(tripHeading.current);
   }, [selectedId]);
+  const emailHeading = useRef<HTMLHeadingElement>(null);
+  const focusEmailAccess = useRef(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  useLayoutEffect(() => {
+    if (!focusEmailAccess.current || !emailHeading.current) return;
+    focusEmailAccess.current = false;
+    revealEditor(emailHeading.current);
+  }, [accountOpen, isInvitation, selectedId]);
   const [signOutWarning, setSignOutWarning] = useState(false);
   const accountControl = useRef<HTMLDivElement>(null);
   const appHeader = useRef<HTMLElement>(null);
@@ -322,6 +330,8 @@ export function App() {
       {t("Refresh status", "ตรวจสอบสถานะล่าสุด")}
     </Button>
   );
+  const hasVerifiedEmail = canCreateTrip(user);
+  const InvitationEntry = hasVerifiedEmail ? "details" : "section";
   return (
     <>
       <header ref={appHeader}>
@@ -387,13 +397,15 @@ export function App() {
                     <Button
                       type="button"
                       onClick={() => {
+                        focusEmailAccess.current = true;
                         selectTrip(null);
                         setAccountOpen(false);
+                        if (isInvitation) location.hash = "#/trips";
                       }}
                     >
                       {t(
-                        "Create my own trips / Verify email",
-                        "ยืนยันอีเมลเพื่อสร้างทริป",
+                        "Verify email to keep access",
+                        "ยืนยันอีเมลเพื่อใช้งานบนอุปกรณ์อื่น",
                       )}
                     </Button>
                   )}
@@ -450,7 +462,7 @@ export function App() {
             )}
           </p>
         )}
-        {route.startsWith("#/join/") ? (
+        {isInvitation ? (
           <section>
             <h2 class="editor-panel" ref={joinHeading} tabIndex={-1}>
               {t("Join a trip", "เข้าร่วมทริป")}
@@ -477,41 +489,50 @@ export function App() {
                 {t("Your name", "ชื่อของคุณ")}
                 <input name="name" required maxLength={80} />
               </label>
-              <label class="guest-entry-acknowledgement">
-                <input type="checkbox" required />
-                {t(
-                  "I am using the browser or installed app I will keep using.",
-                  "ฉันกำลังใช้แอปหรือเบราว์เซอร์ที่จะใช้ต่อไป",
-                )}
-              </label>
+              {!hasVerifiedEmail && (
+                <label class="guest-entry-acknowledgement">
+                  <input type="checkbox" required />
+                  {t(
+                    "I am using the browser or installed app I will keep using.",
+                    "ฉันกำลังใช้แอปหรือเบราว์เซอร์ที่จะใช้ต่อไป",
+                  )}
+                </label>
+              )}
               <Button type="submit" disabled={busy}>
                 {t("Request to join", "ขอเข้าร่วม")}
               </Button>
             </form>
-            <details class="guest-install-help">
-              <summary>
-                {t("Install Roam (optional)", "ติดตั้ง Roam (ไม่บังคับ)")}
-              </summary>
-              <p>
-                {t(
-                  "If you plan to use Roam from your Home Screen, open this invitation in the installed app before requesting access. Sessions may differ between the app and browser.",
-                  "หากจะใช้ Roam จากหน้าจอโฮม ให้เปิดคำเชิญในแอปที่ติดตั้งแล้วค่อยขอเข้าร่วม เพราะแอปกับเบราว์เซอร์อาจใช้บัญชีคนละบัญชี",
-                )}
-              </p>
-            </details>
+            {!hasVerifiedEmail && (
+              <details class="guest-install-help">
+                <summary>
+                  {t("Install Roam (optional)", "ติดตั้ง Roam (ไม่บังคับ)")}
+                </summary>
+                <p>
+                  {t(
+                    "If you plan to use Roam from your Home Screen, open this invitation in the installed app before requesting access. Sessions may differ between the app and browser.",
+                    "หากจะใช้ Roam จากหน้าจอโฮม ให้เปิดคำเชิญในแอปที่ติดตั้งแล้วค่อยขอเข้าร่วม เพราะแอปกับเบราว์เซอร์อาจใช้บัญชีคนละบัญชี",
+                  )}
+                </p>
+              </details>
+            )}
           </section>
         ) : null}
-        {!selectedId &&
-          (!uid || user?.is_anonymous) &&
-          !route.startsWith("#/join/") && (
-            <section>
-              <h2>{t("Join a trip", "เข้าร่วมทริป")}</h2>
-              <p>
-                {t(
-                  "Ask your organizer for an invitation link or QR code. If you lost your session, ask them to verify your identity before rejoining.",
-                  "ขอลิงก์คำเชิญหรือรหัส QR จากผู้จัดทริป หากข้อมูลบัญชีสูญหาย ให้ผู้จัดยืนยันตัวตนก่อนเข้าร่วมใหม่",
-                )}
-              </p>
+        {!isInvitation &&
+          (hasVerifiedEmail || (!selectedId && (!uid || user?.is_anonymous))) && (
+            <InvitationEntry>
+              {hasVerifiedEmail ? (
+                <summary>{t("Join another trip", "เข้าร่วมทริปอื่น")}</summary>
+              ) : (
+                <>
+                  <h2>{t("Join a trip", "เข้าร่วมทริป")}</h2>
+                  <p>
+                    {t(
+                      "Ask your organizer for an invitation link or QR code. If you lost your session, ask them to verify your identity before rejoining.",
+                      "ขอลิงก์คำเชิญหรือรหัส QR จากผู้จัดทริป หากข้อมูลบัญชีสูญหาย ให้ผู้จัดยืนยันตัวตนก่อนเข้าร่วมใหม่",
+                    )}
+                  </p>
+                </>
+              )}
               <form
                 class="guest-entry-form"
                 noValidate
@@ -580,23 +601,24 @@ export function App() {
                   {t("Open invitation", "เปิดคำเชิญ")}
                 </Button>
               </form>
-            </section>
+            </InvitationEntry>
           )}
-        {!selectedId &&
-          !canCreateTrip(user) &&
-          !route.startsWith("#/join/") && (
-            <EmailAccess
-              key={uid ?? "signed-out"}
-              guest={!!user?.is_anonymous}
-              thai={thai.value}
-              onVerified={() => {
-                void db.auth.getSession().then(({ data }) => {
-                  setUser(data.session?.user ?? null);
-                  setUid(data.session?.user.id);
-                });
-              }}
-            />
-          )}
+        {(isInvitation ? !uid : !selectedId && !canCreateTrip(user)) && (
+          <EmailAccess
+            key={uid ?? "signed-out"}
+            guest={!!user?.is_anonymous}
+            invitation={isInvitation}
+            headingRef={emailHeading}
+            thai={thai.value}
+            onVerified={() => {
+              void db.auth.getSession().then(({ data }) => {
+                setUser(data.session?.user ?? null);
+                setUid(data.session?.user.id);
+                if (isInvitation) joinHeading.current?.focus();
+              });
+            }}
+          />
+        )}
         {!selectedId && canCreateTrip(user) && (
           <details
             class="create-trip"

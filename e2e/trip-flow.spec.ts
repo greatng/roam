@@ -2348,6 +2348,236 @@ test("pasted invitation requires submit and lets a guest correct the link", asyn
   ).toBeHidden();
 });
 
+test("returning user can sign in with email on an invitation", async ({
+  page,
+}, testInfo) => {
+  const invitation = "/#/join/1234567890abcdef";
+  const email = "fixture@example.test";
+  const thai = !!testInfo.project.use.hasTouch;
+  if (thai) await page.setViewportSize({ width: 320, height: 568 });
+  await page.emulateMedia({ colorScheme: thai ? "dark" : "light" });
+  let joinAttempts = 0;
+  const approvedTrips = ["Bangkok Weekend", "Chiang Mai Weekend"].map(
+    (title, index) => ({
+      id: `approved-${index}`,
+      title,
+      start_date: "2026-11-01",
+      end_date: "2026-11-04",
+      timezone: "Asia/Bangkok",
+      base_currency: "THB",
+      status: "active",
+    }),
+  );
+  await page.route("**/rest/v1/**", (route) => {
+    const table = new URL(route.request().url()).pathname.split("/").pop();
+    const json =
+      table === "trips"
+        ? approvedTrips
+        : table === "trip_join_requests" && joinAttempts
+          ? [{ id: "new-request", auth_user_id: uid, status: "pending" }]
+          : [];
+    return route.fulfill({ json });
+  });
+  await page.route("**/functions/v1/invite-gateway", async (route) => {
+    joinAttempts++;
+    expect(route.request().headers().authorization).toBe(`Bearer ${token}`);
+    expect(route.request().postDataJSON()).toMatchObject({ action: "redeem" });
+    await route.fulfill({ json: { status: "pending" } });
+  });
+  await page.route("**/auth/v1/otp", async (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({ email });
+    await route.fulfill({ json: {} });
+  });
+  await page.route("**/auth/v1/verify", async (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({
+      email,
+      token: "123456",
+      type: "email",
+    });
+    await route.fulfill({
+      json: {
+        access_token: token,
+        refresh_token: "fixture-refresh",
+        token_type: "bearer",
+        expires_in: 3600,
+        user: {
+          id: uid,
+          aud: "authenticated",
+          role: "authenticated",
+          email,
+          email_confirmed_at: "2026-01-01T00:00:00Z",
+          is_anonymous: false,
+          app_metadata: { provider: "email", providers: ["email"] },
+          user_metadata: {},
+          created_at: "2026-01-01T00:00:00Z",
+        },
+      },
+    });
+  });
+
+  await page.goto(invitation);
+  if (thai) await page.getByRole("button", { name: "ไทย / English" }).tap();
+  const signIn = page.getByRole("region", {
+    name: thai ? "ลงชื่อเข้าใช้ด้วยอีเมล" : "Sign in with email",
+  });
+  const emailField = signIn.getByLabel(thai ? "ที่อยู่อีเมล" : "Email address");
+  await expect(emailField).toBeVisible();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(page.viewportSize()!.width);
+  await emailField.fill(email);
+  if (thai)
+    await signIn
+      .getByRole("button", { name: "ส่งรหัสสำหรับลงชื่อเข้าใช้" })
+      .tap();
+  else await emailField.press("Enter");
+  const code = signIn.getByLabel(thai ? "รหัส 6 หลัก" : "Six-digit code");
+  await code.fill("123456");
+  if (thai) await signIn.getByRole("button", { name: "ยืนยันอีเมล" }).tap();
+  else await code.press("Enter");
+
+  await expect(signIn).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(invitation.slice(1) + "$"));
+  await expect(
+    page.getByRole("heading", { name: thai ? "เข้าร่วมทริป" : "Join a trip" }),
+  ).toBeFocused();
+  await page
+    .getByRole("button", { name: thai ? "บัญชี" : "Account", exact: true })
+    .click();
+  await expect(page.getByText(email)).toBeVisible();
+  expect(joinAttempts).toBe(0);
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
+  await expect(
+    page.getByText(
+      thai ? "ติดตั้ง Roam (ไม่บังคับ)" : "Install Roam (optional)",
+    ),
+  ).toHaveCount(0);
+  await page
+    .getByRole("textbox", { name: thai ? "ชื่อของคุณ" : "Your name" })
+    .fill("Traveler");
+  const join = page.getByRole("button", {
+    name: thai ? "ขอเข้าร่วม" : "Request to join",
+  });
+  if (thai) await join.tap();
+  else await join.click();
+  await expect(
+    page.getByText(thai ? "รอผู้จัดอนุมัติ" : "Waiting for organizer approval"),
+  ).toBeVisible();
+  const tripPicker = page.getByRole("region", {
+    name: thai ? "เลือกทริป" : "Choose a trip",
+  });
+  await expect(tripPicker.getByRole("button")).toHaveCount(2);
+  for (const trip of approvedTrips)
+    await expect(
+      tripPicker.getByRole("button", { name: new RegExp(trip.title) }),
+    ).toBeVisible();
+  expect(joinAttempts).toBe(1);
+});
+
+test("verified traveler can enter another invitation from an active trip", async ({
+  page,
+}, testInfo) => {
+  const thai = !!testInfo.project.use.hasTouch;
+  await installFixture(page);
+  await page.addInitScript(
+    ({ uid, tripId }) => {
+      localStorage.setItem(`paikan-selected-trip:${uid}`, tripId);
+    },
+    { uid, tripId },
+  );
+  let joins = 0;
+  await page.route("**/functions/v1/invite-gateway", async (route) => {
+    joins++;
+    expect(route.request().headers().authorization).toBe(`Bearer ${token}`);
+    expect(route.request().postDataJSON()).toMatchObject({
+      action: "redeem",
+      token: "1234567890abcdef",
+    });
+    await route.fulfill({ json: { status: "pending" } });
+  });
+
+  await page.goto("/");
+  if (thai) await page.getByRole("button", { name: "ไทย / English" }).tap();
+  await expect(
+    page.getByRole("heading", { name: "Bangkok Weekend" }),
+  ).toBeVisible();
+  const disclosure = page.getByText(
+    thai ? "เข้าร่วมทริปอื่น" : "Join another trip",
+    { exact: true },
+  );
+  const invitation = page.getByRole("textbox", {
+    name: thai ? "รหัสหรือลิงก์คำเชิญ" : "Invitation code or link",
+  });
+  await expect(invitation).toBeHidden();
+  if (thai) await disclosure.tap();
+  else await disclosure.press("Enter");
+  await invitation.fill("invalid");
+  await invitation.press("Enter");
+  await expect(invitation).toHaveAttribute("aria-invalid", "true");
+  await invitation.fill("1234-5678-90AB-CDEF");
+  if (thai) await page.getByRole("button", { name: "เปิดคำเชิญ" }).tap();
+  else await invitation.press("Enter");
+  await expect(page).toHaveURL(/#\/join\/1234567890abcdef$/);
+  await expect(
+    page.getByRole("heading", { name: thai ? "เข้าร่วมทริป" : "Join a trip" }),
+  ).toBeFocused();
+  expect(joins).toBe(0);
+  await page
+    .getByRole("textbox", { name: thai ? "ชื่อของคุณ" : "Your name" })
+    .fill("Traveler");
+  await page
+    .getByRole("button", { name: thai ? "ขอเข้าร่วม" : "Request to join" })
+    .click();
+  await expect(page).toHaveURL(/#$/);
+  expect(joins).toBe(1);
+});
+
+test("guest can reach email verification from an invitation without replacing the session", async ({
+  page,
+}, testInfo) => {
+  const thai = !!testInfo.project.use.hasTouch;
+  const email = "guest@example.test";
+  await installFixture(page, { guest: true });
+  let joins = 0;
+  await page.route("**/functions/v1/invite-gateway", async (route) => {
+    joins++;
+    await route.abort();
+  });
+  await page.route("**/auth/v1/user", async (route) => {
+    expect(route.request().method()).toBe("PUT");
+    expect(route.request().headers().authorization).toBe(`Bearer ${token}`);
+    expect(route.request().postDataJSON()).toMatchObject({ email });
+    await route.fulfill({ json: { id: uid, is_anonymous: true } });
+  });
+  await page.goto("/#/join/1234567890abcdef");
+  if (thai) await page.getByRole("button", { name: "ไทย / English" }).tap();
+  const account = page.getByRole("button", {
+    name: thai ? "บัญชีผู้เยี่ยมชม" : "Guest account",
+  });
+  await account.click();
+  const verify = page.getByRole("button", {
+    name: thai
+      ? "ยืนยันอีเมลเพื่อใช้งานบนอุปกรณ์อื่น"
+      : "Verify email to keep access",
+  });
+  if (thai) await verify.tap();
+  else await verify.press("Enter");
+  await expect(page).toHaveURL(/#\/trips$/);
+  await expect(
+    page.getByRole("heading", {
+      name: thai ? "ยืนยันอีเมลของคุณ" : "Verify your email",
+    }),
+  ).toBeFocused();
+  await expect(account).toBeVisible();
+  const emailField = page.getByLabel(thai ? "ที่อยู่อีเมล" : "Email address");
+  await emailField.fill(email);
+  await emailField.press("Enter");
+  await expect(
+    page.getByLabel(thai ? "รหัส 6 หลัก" : "Six-digit code"),
+  ).toBeVisible();
+  expect(joins).toBe(0);
+});
+
 test("Thai guest entry fits the viewport and uses the dark theme", async ({
   page,
 }, testInfo) => {
