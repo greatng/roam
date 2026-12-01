@@ -323,6 +323,8 @@ export function App() {
       {t("Refresh status", "ตรวจสอบสถานะล่าสุด")}
     </Button>
   );
+  const hasVerifiedEmail = canCreateTrip(user);
+  const InvitationEntry = hasVerifiedEmail ? "details" : "section";
   return (
     <>
       <header ref={appHeader}>
@@ -478,7 +480,7 @@ export function App() {
                 {t("Your name", "ชื่อของคุณ")}
                 <input name="name" required maxLength={80} />
               </label>
-              {!canCreateTrip(user) && (
+              {!hasVerifiedEmail && (
                 <label class="guest-entry-acknowledgement">
                   <input type="checkbox" required />
                   {t(
@@ -491,7 +493,7 @@ export function App() {
                 {t("Request to join", "ขอเข้าร่วม")}
               </Button>
             </form>
-            {!canCreateTrip(user) && (
+            {!hasVerifiedEmail && (
               <details class="guest-install-help">
                 <summary>
                   {t("Install Roam (optional)", "ติดตั้ง Roam (ไม่บังคับ)")}
@@ -506,17 +508,22 @@ export function App() {
             )}
           </section>
         ) : null}
-        {!selectedId &&
-          (!uid || user?.is_anonymous) &&
-          !isInvitation && (
-            <section>
-              <h2>{t("Join a trip", "เข้าร่วมทริป")}</h2>
-              <p>
-                {t(
-                  "Ask your organizer for an invitation link or QR code. If you lost your session, ask them to verify your identity before rejoining.",
-                  "ขอลิงก์คำเชิญหรือรหัส QR จากผู้จัดทริป หากข้อมูลบัญชีสูญหาย ให้ผู้จัดยืนยันตัวตนก่อนเข้าร่วมใหม่",
-                )}
-              </p>
+        {!isInvitation &&
+          (hasVerifiedEmail || (!selectedId && (!uid || user?.is_anonymous))) && (
+            <InvitationEntry>
+              {hasVerifiedEmail ? (
+                <summary>{t("Join another trip", "เข้าร่วมทริปอื่น")}</summary>
+              ) : (
+                <>
+                  <h2>{t("Join a trip", "เข้าร่วมทริป")}</h2>
+                  <p>
+                    {t(
+                      "Ask your organizer for an invitation link or QR code. If you lost your session, ask them to verify your identity before rejoining.",
+                      "ขอลิงก์คำเชิญหรือรหัส QR จากผู้จัดทริป หากข้อมูลบัญชีสูญหาย ให้ผู้จัดยืนยันตัวตนก่อนเข้าร่วมใหม่",
+                    )}
+                  </p>
+                </>
+              )}
               <form
                 class="guest-entry-form"
                 noValidate
@@ -585,7 +592,7 @@ export function App() {
                   {t("Open invitation", "เปิดคำเชิญ")}
                 </Button>
               </form>
-            </section>
+            </InvitationEntry>
           )}
         {(isInvitation ? !uid : !selectedId && !canCreateTrip(user)) && (
           <EmailAccess

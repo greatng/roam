@@ -2474,6 +2474,64 @@ test("returning user can sign in with email on an invitation", async ({
   expect(joinAttempts).toBe(1);
 });
 
+test("verified traveler can enter another invitation from an active trip", async ({
+  page,
+}, testInfo) => {
+  const thai = !!testInfo.project.use.hasTouch;
+  await installFixture(page);
+  await page.addInitScript(
+    ({ uid, tripId }) => {
+      localStorage.setItem(`paikan-selected-trip:${uid}`, tripId);
+    },
+    { uid, tripId },
+  );
+  let joins = 0;
+  await page.route("**/functions/v1/invite-gateway", async (route) => {
+    joins++;
+    expect(route.request().headers().authorization).toBe(`Bearer ${token}`);
+    expect(route.request().postDataJSON()).toMatchObject({
+      action: "redeem",
+      token: "1234567890abcdef",
+    });
+    await route.fulfill({ json: { status: "pending" } });
+  });
+
+  await page.goto("/");
+  if (thai) await page.getByRole("button", { name: "ไทย / English" }).tap();
+  await expect(
+    page.getByRole("heading", { name: "Bangkok Weekend" }),
+  ).toBeVisible();
+  const disclosure = page.getByText(
+    thai ? "เข้าร่วมทริปอื่น" : "Join another trip",
+    { exact: true },
+  );
+  const invitation = page.getByRole("textbox", {
+    name: thai ? "รหัสหรือลิงก์คำเชิญ" : "Invitation code or link",
+  });
+  await expect(invitation).toBeHidden();
+  if (thai) await disclosure.tap();
+  else await disclosure.press("Enter");
+  await invitation.fill("invalid");
+  await invitation.press("Enter");
+  await expect(invitation).toHaveAttribute("aria-invalid", "true");
+  await invitation.fill("1234-5678-90AB-CDEF");
+  if (thai) await page.getByRole("button", { name: "เปิดคำเชิญ" }).tap();
+  else await invitation.press("Enter");
+  await expect(page).toHaveURL(/#\/join\/1234567890abcdef$/);
+  await expect(
+    page.getByRole("heading", { name: thai ? "เข้าร่วมทริป" : "Join a trip" }),
+  ).toBeFocused();
+  expect(joins).toBe(0);
+  await page
+    .getByRole("textbox", { name: thai ? "ชื่อของคุณ" : "Your name" })
+    .fill("Traveler");
+  await page
+    .getByRole("button", { name: thai ? "ขอเข้าร่วม" : "Request to join" })
+    .click();
+  await expect(page).toHaveURL(/#$/);
+  expect(joins).toBe(1);
+});
+
 test("Thai guest entry fits the viewport and uses the dark theme", async ({
   page,
 }, testInfo) => {
