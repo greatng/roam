@@ -1,11 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { Button } from "../../shared/ui/Button";
 import { tripDateAt } from "../trips/today";
-import {
-  homeCurrencyOptions,
-  parseHomeCurrency,
-  type HomeCurrency,
-} from "./homeCurrency";
+import { homeCurrencyOptions } from "./homeCurrency";
 import { expenseWorkbookRows, type ExportExpense } from "./expenseWorkbook";
 
 type Translate = (en: string, th: string) => string;
@@ -17,8 +13,8 @@ export function ExpenseCurrencySettings({
   tr,
 }: {
   primary: string;
-  home: HomeCurrency | null;
-  onSave: (value: HomeCurrency | null) => void;
+  home: string | null;
+  onSave: (value: string | null) => void;
   tr: Translate;
 }) {
   const [message, setMessage] = useState("");
@@ -27,8 +23,8 @@ export function ExpenseCurrencySettings({
       <summary>
         {home
           ? tr(
-              `Currencies · ${primary} / ${home.currency}`,
-              `สกุลเงิน · ${primary} / ${home.currency}`,
+              `Currencies · ${primary} / ${home}`,
+              `สกุลเงิน · ${primary} / ${home}`,
             )
           : tr(`Currency · ${primary}`, `สกุลเงิน · ${primary}`)}
       </summary>
@@ -43,23 +39,8 @@ export function ExpenseCurrencySettings({
           event.preventDefault();
           const fields = new FormData(event.currentTarget);
           const currency = String(fields.get("homeCurrency"));
-          const rate = String(fields.get("exchangeRate"))
-            .trim()
-            .replace(",", ".");
-          let next: HomeCurrency | null;
           try {
-            next = currency ? parseHomeCurrency(currency, rate, primary) : null;
-          } catch {
-            setMessage(
-              tr(
-                "Enter a positive exchange rate with up to 12 decimal places.",
-                "กรอกอัตราแลกเปลี่ยนที่มากกว่าศูนย์และมีทศนิยมไม่เกิน 12 ตำแหน่ง",
-              ),
-            );
-            return;
-          }
-          try {
-            onSave(next);
+            onSave(currency || null);
             setMessage(
               tr("Currency settings saved.", "บันทึกการตั้งค่าสกุลเงินแล้ว"),
             );
@@ -75,7 +56,7 @@ export function ExpenseCurrencySettings({
       >
         <label>
           {tr("Home currency (secondary)", "สกุลเงินที่บ้าน (รอง)")}
-          <select name="homeCurrency" defaultValue={home?.currency ?? ""}>
+          <select name="homeCurrency" defaultValue={home ?? ""}>
             <option value="">{tr("None", "ไม่ระบุ")}</option>
             {homeCurrencyOptions(primary).map((code) => (
               <option key={code} value={code}>
@@ -84,23 +65,6 @@ export function ExpenseCurrencySettings({
             ))}
           </select>
         </label>
-        <label>
-          {tr(
-            `Exchange rate (home units per 1 ${primary})`,
-            `อัตราแลกเปลี่ยน (หน่วยสกุลเงินที่บ้านต่อ 1 ${primary})`,
-          )}
-          <input
-            name="exchangeRate"
-            inputMode="decimal"
-            defaultValue={home?.rate ?? ""}
-          />
-        </label>
-        <p>
-          {tr(
-            "This rate gives an estimate. Expenses and payments use the trip currency.",
-            "อัตรานี้ใช้คำนวณยอดประมาณการ ค่าใช้จ่ายและการชำระเงินใช้สกุลเงินทริป",
-          )}
-        </p>
         <Button type="submit">{tr("Save currencies", "บันทึกสกุลเงิน")}</Button>
         {message && <p role="status">{message}</p>}
       </form>
@@ -112,7 +76,6 @@ export function ExpenseExport({
   trip,
   expenses,
   members,
-  home,
   tr,
   thai,
 }: {
@@ -125,7 +88,6 @@ export function ExpenseExport({
   };
   expenses: ExportExpense[] | undefined;
   members: { id: string; display_name: string }[];
-  home: HomeCurrency | null;
   tr: Translate;
   thai: boolean;
 }) {
@@ -158,7 +120,6 @@ export function ExpenseExport({
         expenses,
         names,
         trip.base_currency,
-        home,
         thai,
       );
       const title = trip.title
@@ -168,9 +129,7 @@ export function ExpenseExport({
       await writeWorkbook(rows, {
         sheet: tr("Expenses", "ค่าใช้จ่าย"),
         stickyRowsCount: 1,
-        columns: [36, 18, 18, 24, 16, 14, ...(home ? [22, 18, 30] : [])].map(
-          (width) => ({ width }),
-        ),
+        columns: [36, 18, 18, 24, 16, 14, 18, 16].map((width) => ({ width })),
       }).toFile(`${title || "Trip"}-expenses.xlsx`);
     } catch {
       setFailed(true);

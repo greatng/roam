@@ -1,5 +1,4 @@
 import type { Row, SheetData } from "write-excel-file/browser";
-import { convertMinor, type HomeCurrency } from "./homeCurrency";
 import { currencyDigits } from "./money";
 
 export type ExportExpense = {
@@ -10,6 +9,8 @@ export type ExportExpense = {
   paid_by_member_id: string;
   amount_minor: string | number;
   currency: string;
+  home_currency?: string | null;
+  home_amount_minor?: string | number | null;
 };
 
 function amountCell(value: bigint | string | number, currency: string) {
@@ -32,7 +33,6 @@ export function expenseWorkbookRows(
   expenses: ExportExpense[],
   names: Map<string, string>,
   primary: string,
-  home: HomeCurrency | null,
   thai: boolean,
 ): SheetData {
   const headers = thai
@@ -41,51 +41,45 @@ export function expenseWorkbookRows(
         "วันที่ปลายทาง",
         "เวลาปลายทาง",
         "ผู้จ่าย",
-        "จำนวนเงิน",
-        "สกุลเงิน",
+        "จำนวนเงินทริป",
+        "สกุลเงินทริป",
+        "จำนวนเงินที่บ้าน",
+        "สกุลเงินที่บ้าน",
       ]
     : [
         "Description",
         "Destination date",
         "Destination time",
         "Paid by",
-        "Amount",
-        "Currency",
+        "Trip amount",
+        "Trip currency",
+        "Home amount",
+        "Home currency",
       ];
-  if (home)
-    headers.push(
-      ...(thai
-        ? ["ยอดประมาณการ", "สกุลเงินที่บ้าน", "อัตราแลกเปลี่ยน"]
-        : ["Estimated amount", "Home currency", "Home units per primary unit"]),
-    );
   return [
     headers.map((value) => ({ value, fontWeight: "bold" })),
     ...expenses
       .filter((expense) => !expense.deleted_at)
       .map((expense) => {
+        const tripCharge = expense.currency === primary;
+        const homeCurrency = tripCharge
+          ? expense.home_currency
+          : expense.currency;
+        const homeAmount = tripCharge
+          ? expense.home_amount_minor
+          : expense.amount_minor;
         const row: Row = [
           expense.description,
           expense.expense_date ?? null,
           expense.expense_time ?? null,
           names.get(expense.paid_by_member_id) ?? expense.paid_by_member_id,
-          amountCell(expense.amount_minor, expense.currency),
-          expense.currency,
+          tripCharge ? amountCell(expense.amount_minor, primary) : null,
+          tripCharge ? primary : null,
+          homeAmount != null && homeCurrency
+            ? amountCell(homeAmount, homeCurrency)
+            : null,
+          homeAmount != null ? (homeCurrency ?? null) : null,
         ];
-        if (home)
-          row.push(
-            ...(expense.currency === primary
-              ? [
-                  amountCell(
-                    convertMinor(expense.amount_minor, primary, home),
-                    home.currency,
-                  ),
-                  home.currency,
-                  home.rate.replace(".", "").replace(/^0+|0+$/g, "").length > 15
-                    ? home.rate
-                    : Number(home.rate),
-                ]
-              : [null, null, null]),
-          );
         return row;
       }),
   ];

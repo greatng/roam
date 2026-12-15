@@ -47,6 +47,8 @@ type FixtureRpcArgs = {
   p_payer_member_id?: string;
   p_amount_minor?: string;
   p_currency?: string;
+  p_home_amount_minor?: string;
+  p_home_currency?: string;
   p_operation_id?: string;
   p_description?: string;
   p_expense_id?: string;
@@ -291,6 +293,7 @@ async function installFixture(
   const receiptStorageEvents: string[] = [];
   const receiptDownloads: { path: string; authorization: string }[] = [];
   const lifecycleEvents: string[] = [];
+  let savedExpenseCount = 0;
   let savedExpense: FixtureRpcArgs | undefined;
   let failExpenseOnce = false;
   let savedCorrection: FixtureRpcArgs | undefined;
@@ -599,11 +602,16 @@ async function installFixture(
     } else if (fn === "create_expense") {
       savedExpense = args;
       const exp = {
-        id: "expense-added",
+        id:
+          savedExpenseCount++ === 0
+            ? "expense-added"
+            : `expense-added-${savedExpenseCount}`,
         trip_id: tripId,
         paid_by_member_id: args.p_payer_member_id,
         amount_minor: args.p_amount_minor,
-        currency: trip.base_currency,
+        currency: args.p_currency,
+        home_currency: args.p_home_currency,
+        home_amount_minor: args.p_home_amount_minor,
         description: args.p_description,
         created_at: new Date().toISOString(),
         expense_date: args.p_expense_date,
@@ -625,6 +633,9 @@ async function installFixture(
               ...expense,
               description: args.p_description,
               amount_minor: args.p_amount_minor,
+              currency: args.p_currency,
+              home_currency: args.p_home_currency,
+              home_amount_minor: args.p_home_amount_minor,
               paid_by_member_id: args.p_payer_member_id,
               expense_date: args.p_expense_date,
               expense_time: args.p_expense_time,
@@ -4766,7 +4777,7 @@ test("reports home currency and exports after the destination end date", async (
   page,
 }, testInfo) => {
   await page.clock.install({ time: new Date("2026-11-04T16:59:00Z") });
-  await installFixture(page);
+  const fixture = await installFixture(page);
   await page.goto("/");
   await openTrip(page);
   await page
@@ -4781,15 +4792,52 @@ test("reports home currency and exports after the destination end date", async (
   await currencySummary.focus();
   await currencySummary.press("Enter");
   await page.getByLabel("Home currency (secondary)").selectOption("JPY");
-  await page.getByLabel("Exchange rate (home units per 1 THB)").fill("4.25");
   await page.getByRole("button", { name: "Save currencies" }).click();
-  const taxi = page.locator("article").filter({ hasText: "Airport taxi" });
-  await expect(taxi).toContainText("9.00 THB (≈ 38 JPY)");
-  await taxi.getByText(/^Split details/).click();
-  await expect(taxi.getByText("4.50 THB (≈ 19 JPY)").first()).toBeVisible();
+  const entry = page.locator(".expense-entry");
+  await entry.locator(":scope > summary").click();
+  await entry.getByLabel("What was it for?").fill("Dual charge");
+  await entry.getByLabel("Amount (THB)", { exact: true }).fill("9");
+  await entry.getByLabel("Home amount (JPY)").fill("38");
+  await entry.getByRole("button", { name: "Save expense" }).click();
+  const dual = page.locator("article").filter({ hasText: "Dual charge" });
+  await expect(dual).toContainText("9.00 THB · 38 JPY");
+  expect(fixture.getSavedExpense()).toMatchObject({
+    p_currency: "THB",
+    p_home_currency: "JPY",
+    p_home_amount_minor: "38",
+  });
+  await chooseOverflowAction(dual, "Dual charge", "Correct expense");
+  await dual.getByLabel("Home amount (JPY)").fill("42");
+  await dual.getByRole("button", { name: "Save correction" }).click();
+  await expect(dual).toContainText("9.00 THB · 42 JPY");
+
+  if (
+    !(await entry
+      .locator(":scope > summary")
+      .evaluate((el) => (el.parentElement as HTMLDetailsElement).open))
+  ) {
+    await entry.locator(":scope > summary").click();
+  }
+  await entry.getByLabel("What was it for?").fill("Home-only charge");
+  await entry.getByLabel("Home amount (JPY)").fill("500");
+  await entry.getByRole("button", { name: "Save expense" }).click();
+  const homeOnly = page
+    .locator("article")
+    .filter({ hasText: "Home-only charge" });
+  await expect(homeOnly).toContainText("500 JPY");
+  await expect(page.locator(".expense-personal")).toContainText(
+    "Is owed 250 JPY",
+  );
+  await expect(page.locator(".expense-settlements")).toContainText("250 JPY");
+  expect(fixture.getSavedExpense()).toMatchObject({
+    p_currency: "JPY",
+    p_amount_minor: "500",
+    p_home_only: true,
+  });
 
   await page.reload();
-  await expect(taxi).toContainText("9.00 THB (≈ 38 JPY)");
+  await expect(dual).toContainText("9.00 THB · 42 JPY");
+  await expect(homeOnly).toContainText("500 JPY");
   await expect(page.getByText("Currencies · THB / JPY")).toBeVisible();
 
   await page.clock.fastForward(90_000);

@@ -118,6 +118,45 @@ test("expense deletion preserves history, blocks replay and rejects stale receip
     await db.query(`delete from storage.objects where name='${receipt.object_path}'`);
     await db.query(`delete from expense_receipts where id='${receipt.id}'`);
     expect((await db.query(`select id from expense_receipts where id='${receipt.id}'`)).rows).toHaveLength(0);
+    // Home-only charges and transfers never change the original currency balance.
+    const homeShares = JSON.stringify([
+      { member_id: payer, owed_minor: "250" },
+      { member_id: guestMember, owed_minor: "250" },
+    ]);
+    const homeCharge = `select (create_expense('${trip}','${payer}','500','JPY','Card charge',
+      '${homeShares}'::jsonb,'30000000-0000-4000-8000-000000000004',p_home_only=>true)).id`;
+    const homeExpense = (await db.query<{ id: string }>(homeCharge)).rows[0].id;
+    expect((await db.query(homeCharge)).rows).toEqual([{ id: homeExpense }]);
+
+    const dualCharge = `select (create_expense('${trip}','${payer}','500','USD','Dual charge',
+      '${homeShares}'::jsonb,'30000000-0000-4000-8000-000000000005',
+      p_home_currency=>'JPY',p_home_amount_minor=>'800')).id`;
+    const dualExpense = (await db.query<{ id: string }>(dualCharge)).rows[0].id;
+    await expect(db.query(dualCharge.replace("'800'", "'801'"))).rejects.toThrow(/payload mismatch/i);
+    const correction = `select (correct_expense('${trip}','${dualExpense}',1,'${payer}','500','USD','Dual charge',
+      '${homeShares}'::jsonb,'30000000-0000-4000-8000-000000000006',
+      p_home_currency=>'JPY',p_home_amount_minor=>'810')).home_amount_minor::text amount`;
+    expect((await db.query(correction)).rows).toEqual([{ amount: "810" }]);
+    expect((await db.query(correction)).rows).toEqual([{ amount: "810" }]);
+    await expect(db.query(correction.replace("'810'", "'811'"))).rejects.toThrow(/payload mismatch/i);
+
+    const currencyBalances = `select currency,net_minor from trip_currency_balances('${trip}')
+      where trip_member_id='${payer}' order by currency`;
+    expect((await db.query(currencyBalances)).rows).toEqual([
+      { currency: "JPY", net_minor: "250" },
+      { currency: "USD", net_minor: "50" },
+    ]);
+    const foreignPaymentSql = `select (record_settlement('${trip}','${guestMember}','${payer}','250',
+      '30000000-0000-4000-8000-000000000007','JPY')).id`;
+    const homePayment = (await db.query<{ id: string }>(foreignPaymentSql)).rows[0].id;
+    await expect(db.query(foreignPaymentSql.replace("'JPY'", "'USD'"))).rejects.toThrow(/payload mismatch/i);
+    await db.query(`select confirm_settlement('${trip}','${homePayment}')`);
+    expect((await db.query(currencyBalances)).rows).toEqual([
+      { currency: "JPY", net_minor: "0" },
+      { currency: "USD", net_minor: "50" },
+    ]);
+    await db.exec("set request.jwt.claim.sub='ffffffff-ffff-4fff-8fff-ffffffffffff'");
+    expect((await db.query(currencyBalances)).rows).toHaveLength(0);
   } finally {
     await db.close();
   }
