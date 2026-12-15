@@ -28,6 +28,15 @@ export function useExpenseDraft(ownerId: string, tripId: string) {
       (saved) => {
         if (current !== generation.current) return;
         if (saved) {
+          const legacyAmount = Object.keys(saved.fields).find(
+            (name) => /^homeAmount-[A-Z]{3}$/.test(name) && saved.fields[name],
+          );
+          if (legacyAmount && saved.fields.additionalCurrency === undefined) {
+            saved.fields.additionalCurrency = legacyAmount.slice(
+              "homeAmount-".length,
+            );
+            saved.fields.additionalAmount = saved.fields[legacyAmount];
+          }
           draft.current = saved;
           setPhoto(saved.photo);
           setRestored(true);
