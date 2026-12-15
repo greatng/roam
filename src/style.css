@@ -2089,10 +2089,23 @@ button.itinerary-fab {
   display: grid;
   gap: var(--expense-gap);
 }
-.expenses-workspace > :is(.expense-entry, .expense-personal, .expense-record) {
+.expenses-workspace
+  > :is(.expense-entry, .expense-personal, .expense-record, .expense-reporting) {
   margin: 0;
   padding: var(--expense-inset);
   border-radius: var(--card-radius);
+}
+.expense-reporting {
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+.expense-reporting > summary,
+.expense-reporting a {
+  min-height: 44px;
+  align-content: center;
+}
+.expense-reporting a {
+  display: inline-grid;
 }
 .expenses-workspace > h3,
 .expenses-workspace > p {

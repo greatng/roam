@@ -23,7 +23,8 @@
     "dexie": "^4.4.7",
     "jspdf": "4.2.1",
     "preact": "^10.29.8",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "write-excel-file": "^4.1.17"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.12",

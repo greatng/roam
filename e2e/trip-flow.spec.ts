@@ -64,6 +64,7 @@ async function installFixture(
   options: {
     guest?: boolean;
     currency?: string;
+    archived?: boolean;
     participant?: boolean;
     editor?: boolean;
     linkedMember?: boolean;
@@ -85,7 +86,7 @@ async function installFixture(
     end_date: "2026-11-04",
     timezone: "Asia/Bangkok",
     base_currency: options.currency ?? "THB",
-    status: "active",
+    status: options.archived ? "archived" : "active",
   };
   const emergencyCards = [
     {
@@ -4759,4 +4760,76 @@ test("full itinerary PDF can be downloaded and shared as an attachment", async (
     "data-shared-file",
     file.suggestedFilename(),
   );
+});
+
+test("reports home currency and exports after the destination end date", async ({
+  page,
+}, testInfo) => {
+  await page.clock.install({ time: new Date("2026-11-04T16:59:00Z") });
+  await installFixture(page);
+  await page.goto("/");
+  await openTrip(page);
+  await page
+    .getByRole("navigation", { name: "Trip sections" })
+    .getByRole("button", { name: "Expenses", exact: true })
+    .click();
+
+  await expect(page.getByText("Export expenses", { exact: true })).toHaveCount(
+    0,
+  );
+  const currencySummary = page.getByText("Currency · THB", { exact: true });
+  await currencySummary.focus();
+  await currencySummary.press("Enter");
+  await page.getByLabel("Home currency (secondary)").selectOption("JPY");
+  await page.getByLabel("Exchange rate (home units per 1 THB)").fill("4.25");
+  await page.getByRole("button", { name: "Save currencies" }).click();
+  const taxi = page.locator("article").filter({ hasText: "Airport taxi" });
+  await expect(taxi).toContainText("9.00 THB (≈ 38 JPY)");
+  await taxi.getByText(/^Split details/).click();
+  await expect(taxi.getByText("4.50 THB (≈ 19 JPY)").first()).toBeVisible();
+
+  await page.reload();
+  await expect(taxi).toContainText("9.00 THB (≈ 38 JPY)");
+  await expect(page.getByText("Currencies · THB / JPY")).toBeVisible();
+
+  await page.clock.fastForward(90_000);
+  await page.getByText("Export expenses", { exact: true }).click();
+  await expect(
+    page.getByRole("link", { name: "Open Google Sheets" }),
+  ).toHaveAttribute("href", "https://sheets.google.com/");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download Excel (.xlsx)" }).click();
+  const workbook = await download;
+  expect(workbook.suggestedFilename()).toBe("Bangkok Weekend-expenses.xlsx");
+  const path = testInfo.outputPath(workbook.suggestedFilename());
+  await workbook.saveAs(path);
+  const bytes = await readFile(path);
+  expect(bytes.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 3, 4]));
+
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.getByRole("button", { name: "ไทย / English" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(
+    page.getByRole("button", { name: "ดาวน์โหลด Excel (.xlsx)" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "เปิด Google Sheets" }),
+  ).toBeVisible();
+});
+
+test("an approved traveler can export expenses from an archived trip", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date("2026-11-04T16:59:00Z"));
+  await installFixture(page, { archived: true, participant: true });
+  await page.goto("/");
+  await openTrip(page);
+  await page
+    .getByRole("navigation", { name: "Trip sections" })
+    .getByRole("button", { name: "Expenses", exact: true })
+    .click();
+  await page.getByText("Export expenses", { exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Download Excel (.xlsx)" }),
+  ).toBeEnabled();
 });

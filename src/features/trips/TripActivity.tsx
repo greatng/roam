@@ -1,4 +1,13 @@
 import {
+  ExpenseCurrencySettings,
+  ExpenseExport,
+} from "../expenses/ExpenseReporting";
+import {
+  convertMinor,
+  readHomeCurrency,
+  type HomeCurrency,
+} from "../expenses/homeCurrency";
+import {
   ActivityTagBadge,
   ActivityTagField,
   type ActivityTag,
@@ -256,6 +265,36 @@ export function TripActivity({
   const tr = (en: string, th: string) => (thai ? th : en);
   const destinationTimezone = trip.timezone;
   const deviceTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const homeKey = `roam-home-currency:${uid}:${trip.id}`;
+  const savedHome = useMemo(
+    () => readHomeCurrency(homeKey, trip.base_currency),
+    [homeKey, trip.base_currency],
+  );
+  const [homeOverride, setHomeOverride] = useState<{
+    key: string;
+    primary: string;
+    value: HomeCurrency | null;
+  }>();
+  const home =
+    homeOverride?.key === homeKey && homeOverride.primary === trip.base_currency
+      ? homeOverride.value
+      : savedHome;
+
+  function formatExpenseAmount(
+    amount: bigint | string | number,
+    currency: string,
+  ) {
+    const locale = thai ? "th-TH" : "en";
+    const original = formatMinor(amount, currency, locale);
+    if (!home || currency !== trip.base_currency) return original;
+    const estimate = formatMinor(
+      convertMinor(amount, currency, home),
+      home.currency,
+      locale,
+    );
+    return `${original} (≈ ${estimate})`;
+  }
+
   const queryClient = useQueryClient();
   const expenseDraft = useExpenseDraft(uid, trip.id);
   const expensePhoto = expenseDraft.photo;
@@ -588,10 +627,9 @@ export function TripActivity({
   );
   function balanceLabel(value: bigint) {
     if (value === 0n) return tr("Settled up", "ชำระครบแล้ว");
-    const amount = formatMinor(
+    const amount = formatExpenseAmount(
       value < 0n ? -value : value,
       trip.base_currency,
-      thai ? "th-TH" : "en",
     );
     return value < 0n
       ? tr(`Owes ${amount}`, `ต้องจ่าย ${amount}`)
@@ -604,9 +642,7 @@ export function TripActivity({
         {tr("pays", "จ่ายให้")}{" "}
         {tripMembers.find((member) => member.id === to)?.display_name}
         {" · "}
-        <strong>
-          {formatMinor(amount, trip.base_currency, thai ? "th-TH" : "en")}
-        </strong>
+        <strong>{formatExpenseAmount(amount, trip.base_currency)}</strong>
       </>
     );
   }
@@ -2010,6 +2046,36 @@ export function TripActivity({
               </Button>
             </form>
           </details>
+          <ExpenseCurrencySettings
+            key={`${homeKey}:${trip.base_currency}`}
+            primary={trip.base_currency}
+            home={home}
+            tr={tr}
+            onSave={(value) => {
+              if (value) {
+                localStorage.setItem(
+                  homeKey,
+                  JSON.stringify({ ...value, primary: trip.base_currency }),
+                );
+              } else localStorage.removeItem(homeKey);
+              setHomeOverride({
+                key: homeKey,
+                primary: trip.base_currency,
+                value,
+              });
+            }}
+          />
+          {me && (
+            <ExpenseExport
+              key={homeKey}
+              trip={trip}
+              expenses={expensesQuery.data}
+              members={tripMembers}
+              home={home}
+              tr={tr}
+              thai={thai}
+            />
+          )}
           {me && (
             <section class="expense-personal">
               <h3>{tr("Your balance", "ยอดของคุณ")}</h3>
@@ -2169,11 +2235,7 @@ export function TripActivity({
                 <div class="expense-record-heading">
                   <h4>{e.description}</h4>
                   <strong>
-                    {formatMinor(
-                      e.amount_minor,
-                      e.currency,
-                      thai ? "th-TH" : "en",
-                    )}
+                    {formatExpenseAmount(e.amount_minor, e.currency)}
                   </strong>
                   {organizer && !senior && trip.status === "active" && (
                     <OverflowMenu
@@ -2231,11 +2293,7 @@ export function TripActivity({
                             )?.display_name ?? tr("Unknown", "ไม่ทราบ")}
                           </span>
                           <span>
-                            {formatMinor(
-                              share.owed_minor,
-                              e.currency,
-                              thai ? "th-TH" : "en",
-                            )}
+                            {formatExpenseAmount(share.owed_minor, e.currency)}
                           </span>
                         </li>
                       ))}
