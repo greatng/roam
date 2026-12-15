@@ -4801,6 +4801,7 @@ test("reports home currency and exports after the destination end date", async (
   await entry.getByRole("button", { name: "Save expense" }).click();
   const dual = page.locator("article").filter({ hasText: "Dual charge" });
   await expect(dual).toContainText("9.00 THB · 38 JPY");
+  await expect(dual).toContainText("1 THB ≈ 4.2222222 JPY");
   expect(fixture.getSavedExpense()).toMatchObject({
     p_currency: "THB",
     p_home_currency: "JPY",
@@ -4810,6 +4811,7 @@ test("reports home currency and exports after the destination end date", async (
   await dual.getByLabel("Home amount (JPY)").fill("42");
   await dual.getByRole("button", { name: "Save correction" }).click();
   await expect(dual).toContainText("9.00 THB · 42 JPY");
+  await expect(dual).toContainText("1 THB ≈ 4.6666667 JPY");
 
   if (
     !(await entry
@@ -4825,6 +4827,7 @@ test("reports home currency and exports after the destination end date", async (
     .locator("article")
     .filter({ hasText: "Home-only charge" });
   await expect(homeOnly).toContainText("500 JPY");
+  await expect(homeOnly).not.toContainText("Exchange rate");
   await expect(page.locator(".expense-personal")).toContainText(
     "Is owed 250 JPY",
   );
@@ -4837,6 +4840,7 @@ test("reports home currency and exports after the destination end date", async (
 
   await page.reload();
   await expect(dual).toContainText("9.00 THB · 42 JPY");
+  await expect(dual).toContainText("1 THB ≈ 4.6666667 JPY");
   await expect(homeOnly).toContainText("500 JPY");
   await expect(page.getByText("Currencies · THB / JPY")).toBeVisible();
 

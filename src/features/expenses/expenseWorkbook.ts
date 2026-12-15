@@ -1,5 +1,5 @@
 import type { Row, SheetData } from "write-excel-file/browser";
-import { currencyDigits } from "./money";
+import { currencyDigits, expenseExchangeRate } from "./money";
 
 export type ExportExpense = {
   description: string;
@@ -45,6 +45,7 @@ export function expenseWorkbookRows(
         "สกุลเงินทริป",
         "จำนวนเงินที่บ้าน",
         "สกุลเงินที่บ้าน",
+        "อัตราแลกเปลี่ยน (หน่วยสกุลเงินที่บ้านต่อ 1 หน่วยสกุลเงินทริป)",
       ]
     : [
         "Description",
@@ -55,6 +56,7 @@ export function expenseWorkbookRows(
         "Trip currency",
         "Home amount",
         "Home currency",
+        "Exchange rate (home per 1 trip)",
       ];
   return [
     headers.map((value) => ({ value, fontWeight: "bold" })),
@@ -79,6 +81,7 @@ export function expenseWorkbookRows(
             ? amountCell(homeAmount, homeCurrency)
             : null,
           homeAmount != null ? (homeCurrency ?? null) : null,
+          tripCharge ? expenseExchangeRate(expense) : null,
         ];
         return row;
       }),

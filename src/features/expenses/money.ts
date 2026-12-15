@@ -121,3 +121,26 @@ export function suggestSettlements(balances: Map<string, bigint>) {
   }
   return result;
 }
+
+/** Home currency units per one trip currency unit, when both amounts were entered. */
+export function expenseExchangeRate(expense: {
+  amount_minor: string | number;
+  currency: string;
+  home_amount_minor?: string | number | null;
+  home_currency?: string | null;
+}) {
+  if (expense.home_amount_minor == null || !expense.home_currency) return null;
+  const trip = Number(expense.amount_minor);
+  const home = Number(expense.home_amount_minor);
+  if (
+    trip <= 0 ||
+    home <= 0 ||
+    !Number.isFinite(trip) ||
+    !Number.isFinite(home)
+  )
+    return null;
+  const digits =
+    currencyDigits(expense.currency, "en") -
+    currencyDigits(expense.home_currency, "en");
+  return (home / trip) * 10 ** digits;
+}

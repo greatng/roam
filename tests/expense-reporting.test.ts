@@ -30,11 +30,32 @@ it("exports actual amounts, leaves absent currencies blank, and skips deleted ch
     "THB",
     { value: 38, format: "0" },
     "JPY",
+    expect.closeTo(38 / 9, 12),
   ]);
   expect(rows[2].slice(4)).toEqual([
     null,
     null,
     { value: 500, format: "0" },
     "JPY",
+    null,
   ]);
+});
+
+it("accounts for three-decimal home currencies without rounding small rates to zero", () => {
+  const [, row] = expenseWorkbookRows(
+    [
+      {
+        description: "Charge",
+        paid_by_member_id: "member",
+        currency: "JPY",
+        amount_minor: "10000",
+        home_currency: "KWD",
+        home_amount_minor: "1",
+      },
+    ],
+    new Map(),
+    "JPY",
+    false,
+  );
+  expect(row[8]).toBeCloseTo(0.0000001, 12);
 });

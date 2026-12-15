@@ -36,6 +36,7 @@ import {
 import {
   calculateBalances,
   currencyDigits,
+  expenseExchangeRate,
   currencyIncrement,
   parseMajorAmount,
   splitAmount,
@@ -284,6 +285,20 @@ export function TripActivity({
     return expense.home_currency && expense.home_amount_minor != null
       ? `${amount} · ${formatMinor(expense.home_amount_minor, expense.home_currency, locale)}`
       : amount;
+  }
+
+  function expenseRateLabel(expense: ExpenseAmounts) {
+    const rate = expenseExchangeRate(expense);
+    if (rate == null) return null;
+    const amount = new Intl.NumberFormat(locale, {
+      maximumSignificantDigits: 8,
+    }).format(rate);
+    return (
+      <p class="expense-meta">
+        {tr("Exchange rate", "อัตราแลกเปลี่ยน")} · 1 {expense.currency} ≈{" "}
+        {amount} {expense.home_currency}
+      </p>
+    );
   }
 
   function readExpenseAmounts(fields: FormData, homeCode: string | null) {
@@ -2356,6 +2371,7 @@ export function TripActivity({
                     </>
                   )}
                 </p>
+                {expenseRateLabel(e)}
                 {!!e.shares?.length && (
                   <details class="expense-extra">
                     <summary>
