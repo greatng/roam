@@ -2,7 +2,10 @@ import {
   ExpenseCurrencySettings,
   ExpenseExport,
 } from "../expenses/ExpenseReporting";
-import { readHomeCurrency } from "../expenses/homeCurrency";
+import {
+  homeCurrencyOptions,
+  readHomeCurrency,
+} from "../expenses/homeCurrency";
 import {
   ActivityTagBadge,
   ActivityTagField,
@@ -301,7 +304,7 @@ export function TripActivity({
     );
   }
 
-  function readExpenseAmounts(fields: FormData, homeCode: string | null) {
+  function readExpenseAmounts(fields: FormData) {
     function read(name: string, currency: string) {
       const value = String(fields.get(name) ?? "").trim();
       if (!value) return null;
@@ -313,9 +316,19 @@ export function TripActivity({
       return amount.toString();
     }
     const tripAmount = read("amount", trip.base_currency);
-    const homeAmount = homeCode
-      ? read(`homeAmount-${homeCode}`, homeCode)
-      : null;
+    const homeCode = String(fields.get("additionalCurrency") ?? "");
+    const hasAdditionalAmount = String(
+      fields.get("additionalAmount") ?? "",
+    ).trim();
+    if (hasAdditionalAmount && (!homeCode || homeCode === trip.base_currency)) {
+      throw new Error(
+        tr(
+          "Choose a currency for the additional amount.",
+          "เลือกสกุลเงินสำหรับจำนวนเงินเพิ่มเติม",
+        ),
+      );
+    }
+    const homeAmount = homeCode ? read("additionalAmount", homeCode) : null;
     if (tripAmount) {
       return {
         p_amount_minor: tripAmount,
@@ -337,24 +350,40 @@ export function TripActivity({
     );
   }
 
-  function homeAmountField(currency: string, amount?: string | number | null) {
-    const increment = currencyIncrement(currency, locale);
+  function additionalCurrencyFields(
+    currency: string | null,
+    amount?: string | number | null,
+  ) {
+    const options = homeCurrencyOptions(trip.base_currency);
+    if (currency && !options.includes(currency)) options.unshift(currency);
     return (
-      <label key={currency}>
-        {tr(`Home amount (${currency})`, `จำนวนเงินที่บ้าน (${currency})`)}
-        <input
-          name={`homeAmount-${currency}`}
-          type="number"
-          min={increment}
-          step={increment}
-          inputMode="decimal"
-          defaultValue={
-            amount == null
-              ? undefined
-              : minorToMajorInput(amount, currency, locale)
-          }
-        />
-      </label>
+      <>
+        <label>
+          {tr("Additional currency", "สกุลเงินเพิ่มเติม")}
+          <select name="additionalCurrency" key={currency ?? ""}>
+            <option value="" selected={!currency}>
+              {tr("Select currency", "เลือกสกุลเงิน")}
+            </option>
+            {options.map((code) => (
+              <option key={code} value={code} selected={code === currency}>
+                {code}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          {tr("Additional amount", "จำนวนเงินเพิ่มเติม")}
+          <input
+            name="additionalAmount"
+            inputMode="decimal"
+            defaultValue={
+              amount != null && currency
+                ? minorToMajorInput(amount, currency, locale)
+                : undefined
+            }
+          />
+        </label>
+      </>
     );
   }
 
@@ -366,12 +395,11 @@ export function TripActivity({
 
   function correctionHomeField(expense: Expense) {
     const currency = expenseHomeCode(expense);
-    if (!currency) return null;
     const amount =
       expense.currency === trip.base_currency
         ? expense.home_amount_minor
         : expense.amount_minor;
-    return homeAmountField(currency, amount);
+    return additionalCurrencyFields(currency, amount);
   }
 
   const queryClient = useQueryClient();
@@ -1055,7 +1083,7 @@ export function TripActivity({
       .filter((m) => f.get(`share-${m.id}`) === "on")
       .map((m) => m.id);
     try {
-      const amounts = readExpenseAmounts(f, home);
+      const amounts = readExpenseAmounts(f);
       const shares = splitAmount(Number(amounts.p_amount_minor), selected);
       const payer = String(f.get("payer"));
       const op = id();
@@ -1208,7 +1236,7 @@ export function TripActivity({
     e.preventDefault();
     const f = new FormData(e.currentTarget as HTMLFormElement);
     try {
-      const amounts = readExpenseAmounts(f, expenseHomeCode(expense));
+      const amounts = readExpenseAmounts(f);
       const selected = approved
         .filter((m) => f.get(`share-${m.id}`) === "on")
         .map((m) => m.id);
@@ -2033,20 +2061,15 @@ export function TripActivity({
                     thai ? "th-TH" : "en",
                   )}
                   inputMode="decimal"
-                  required={!home}
                 />
               </label>
-              {home && (
-                <>
-                  {homeAmountField(home)}
-                  <p class="expense-meta">
-                    {tr(
-                      "Enter one or both amounts. If you enter both, the split uses the trip amount.",
-                      "กรอกหนึ่งหรือทั้งสองจำนวน หากกรอกทั้งสองจำนวน ระบบจะหารจากยอดในสกุลเงินทริป",
-                    )}
-                  </p>
-                </>
-              )}
+              {additionalCurrencyFields(home)}
+              <p class="expense-meta">
+                {tr(
+                  "Enter at least one amount. If you enter both, the split uses the trip amount.",
+                  "กรอกจำนวนเงินอย่างน้อยหนึ่งสกุล หากกรอกทั้งสองจำนวน ระบบจะหารจากยอดในสกุลเงินทริป",
+                )}
+              </p>
               <label>
                 {tr("Paid by", "ผู้จ่าย")}
                 <select name="payer" required>
@@ -2482,7 +2505,6 @@ export function TripActivity({
                             trip.base_currency,
                             thai ? "th-TH" : "en",
                           )}
-                          required={!expenseHomeCode(e)}
                           defaultValue={
                             e.currency === trip.base_currency
                               ? minorToMajorInput(

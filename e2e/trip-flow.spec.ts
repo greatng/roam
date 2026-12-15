@@ -4788,16 +4788,19 @@ test("reports home currency and exports after the destination end date", async (
   await expect(page.getByText("Export expenses", { exact: true })).toHaveCount(
     0,
   );
-  const currencySummary = page.getByText("Currency · THB", { exact: true });
-  await currencySummary.focus();
-  await currencySummary.press("Enter");
-  await page.getByLabel("Home currency (secondary)").selectOption("JPY");
-  await page.getByRole("button", { name: "Save currencies" }).click();
   const entry = page.locator(".expense-entry");
   await entry.locator(":scope > summary").click();
   await entry.getByLabel("What was it for?").fill("Dual charge");
+  await entry.getByRole("button", { name: "Save expense" }).click();
+  await expect(
+    page.getByText("Enter at least one amount.", { exact: true }),
+  ).toBeVisible();
   await entry.getByLabel("Amount (THB)", { exact: true }).fill("9");
-  await entry.getByLabel("Home amount (JPY)").fill("38");
+  await entry.getByLabel("Additional currency").selectOption("JPY");
+  await entry.getByLabel("Additional amount").fill("38");
+  await page.reload();
+  await expect(entry.getByLabel("Additional currency")).toHaveValue("JPY");
+  await expect(entry.getByLabel("Additional amount")).toHaveValue("38");
   await entry.getByRole("button", { name: "Save expense" }).click();
   const dual = page.locator("article").filter({ hasText: "Dual charge" });
   await expect(dual).toContainText("9.00 THB · 38 JPY");
@@ -4808,7 +4811,7 @@ test("reports home currency and exports after the destination end date", async (
     p_home_amount_minor: "38",
   });
   await chooseOverflowAction(dual, "Dual charge", "Correct expense");
-  await dual.getByLabel("Home amount (JPY)").fill("42");
+  await dual.getByLabel("Additional amount").fill("42");
   await dual.getByRole("button", { name: "Save correction" }).click();
   await expect(dual).toContainText("9.00 THB · 42 JPY");
   await expect(dual).toContainText("1 THB ≈ 4.6666667 JPY");
@@ -4821,7 +4824,8 @@ test("reports home currency and exports after the destination end date", async (
     await entry.locator(":scope > summary").click();
   }
   await entry.getByLabel("What was it for?").fill("Home-only charge");
-  await entry.getByLabel("Home amount (JPY)").fill("500");
+  await entry.getByLabel("Additional currency").selectOption("JPY");
+  await entry.getByLabel("Additional amount").fill("500");
   await entry.getByRole("button", { name: "Save expense" }).click();
   const homeOnly = page
     .locator("article")
@@ -4842,7 +4846,6 @@ test("reports home currency and exports after the destination end date", async (
   await expect(dual).toContainText("9.00 THB · 42 JPY");
   await expect(dual).toContainText("1 THB ≈ 4.6666667 JPY");
   await expect(homeOnly).toContainText("500 JPY");
-  await expect(page.getByText("Currencies · THB / JPY")).toBeVisible();
 
   await page.clock.fastForward(90_000);
   await page.getByText("Export expenses", { exact: true }).click();
