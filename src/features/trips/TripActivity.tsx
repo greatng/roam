@@ -1,4 +1,9 @@
 import {
+  ExpenseCurrencySettings,
+  ExpenseExport,
+} from "../expenses/ExpenseReporting";
+import { readHomeCurrency } from "../expenses/homeCurrency";
+import {
   ActivityTagBadge,
   ActivityTagField,
   type ActivityTag,
@@ -31,6 +36,7 @@ import {
 import {
   calculateBalances,
   currencyDigits,
+  expenseExchangeRate,
   currencyIncrement,
   parseMajorAmount,
   splitAmount,
@@ -94,12 +100,16 @@ type Item = {
   version: number;
   plan_date?: string | null;
 };
-type Expense = {
+type ExpenseAmounts = {
+  amount_minor: number | string;
+  currency: string;
+  home_currency?: string | null;
+  home_amount_minor?: string | number | null;
+};
+type Expense = ExpenseAmounts & {
   id: string;
   trip_id: string;
   paid_by_member_id: string;
-  amount_minor: number | string;
-  currency: string;
   description: string;
   created_at: string;
   expense_date?: string | null;
@@ -109,11 +119,16 @@ type Expense = {
   version?: number;
   shares?: { trip_member_id: string; owed_minor: number | string }[];
 };
-type BalanceRow = { trip_member_id: string; net_minor: string };
+type BalanceRow = {
+  trip_member_id: string;
+  net_minor: string;
+  currency?: string;
+};
 type Settlement = {
   id: string;
   from_member_id: string;
   to_member_id: string;
+  currency?: string;
   amount_minor: string;
   status: string;
 };
@@ -123,18 +138,10 @@ type ExpenseRevision = {
   changed_at: string;
   previous_version: number;
   previous_values: {
-    expense?: {
-      amount_minor: number | string;
-      currency: string;
-      description: string;
-    };
+    expense?: ExpenseAmounts & { description: string };
   };
   result_values: {
-    expense?: {
-      amount_minor: number | string;
-      currency: string;
-      description: string;
-    };
+    expense?: ExpenseAmounts & { description: string };
   } | null;
 };
 type EmergencyCardData = {
@@ -256,6 +263,117 @@ export function TripActivity({
   const tr = (en: string, th: string) => (thai ? th : en);
   const destinationTimezone = trip.timezone;
   const deviceTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const homeKey = `roam-home-currency:${uid}:${trip.id}`;
+  const savedHome = useMemo(
+    () => readHomeCurrency(homeKey, trip.base_currency),
+    [homeKey, trip.base_currency],
+  );
+  const [homeOverride, setHomeOverride] = useState<{
+    key: string;
+    primary: string;
+    value: string | null;
+  }>();
+  const home =
+    homeOverride?.key === homeKey && homeOverride.primary === trip.base_currency
+      ? homeOverride.value
+      : savedHome;
+
+  const locale = thai ? "th-TH" : "en";
+
+  function expenseAmountLabel(expense: ExpenseAmounts) {
+    const amount = formatMinor(expense.amount_minor, expense.currency, locale);
+    return expense.home_currency && expense.home_amount_minor != null
+      ? `${amount} · ${formatMinor(expense.home_amount_minor, expense.home_currency, locale)}`
+      : amount;
+  }
+
+  function expenseRateLabel(expense: ExpenseAmounts) {
+    const rate = expenseExchangeRate(expense);
+    if (rate == null) return null;
+    const amount = new Intl.NumberFormat(locale, {
+      maximumSignificantDigits: 8,
+    }).format(rate);
+    return (
+      <p class="expense-meta">
+        {tr("Exchange rate", "อัตราแลกเปลี่ยน")} · 1 {expense.currency} ≈{" "}
+        {amount} {expense.home_currency}
+      </p>
+    );
+  }
+
+  function readExpenseAmounts(fields: FormData, homeCode: string | null) {
+    function read(name: string, currency: string) {
+      const value = String(fields.get(name) ?? "").trim();
+      if (!value) return null;
+      const amount = parseMajorAmount(value, currency, locale);
+      if (amount <= 0n)
+        throw new Error(
+          tr("Amount must be greater than zero.", "จำนวนเงินต้องมากกว่าศูนย์"),
+        );
+      return amount.toString();
+    }
+    const tripAmount = read("amount", trip.base_currency);
+    const homeAmount = homeCode
+      ? read(`homeAmount-${homeCode}`, homeCode)
+      : null;
+    if (tripAmount) {
+      return {
+        p_amount_minor: tripAmount,
+        p_currency: trip.base_currency,
+        ...(homeAmount
+          ? { p_home_amount_minor: homeAmount, p_home_currency: homeCode }
+          : {}),
+      };
+    }
+    if (homeAmount && homeCode) {
+      return {
+        p_amount_minor: homeAmount,
+        p_currency: homeCode,
+        p_home_only: true,
+      };
+    }
+    throw new Error(
+      tr("Enter at least one amount.", "กรอกจำนวนเงินอย่างน้อยหนึ่งสกุล"),
+    );
+  }
+
+  function homeAmountField(currency: string, amount?: string | number | null) {
+    const increment = currencyIncrement(currency, locale);
+    return (
+      <label key={currency}>
+        {tr(`Home amount (${currency})`, `จำนวนเงินที่บ้าน (${currency})`)}
+        <input
+          name={`homeAmount-${currency}`}
+          type="number"
+          min={increment}
+          step={increment}
+          inputMode="decimal"
+          defaultValue={
+            amount == null
+              ? undefined
+              : minorToMajorInput(amount, currency, locale)
+          }
+        />
+      </label>
+    );
+  }
+
+  function expenseHomeCode(expense: Expense) {
+    return expense.currency !== trip.base_currency
+      ? expense.currency
+      : (expense.home_currency ?? home);
+  }
+
+  function correctionHomeField(expense: Expense) {
+    const currency = expenseHomeCode(expense);
+    if (!currency) return null;
+    const amount =
+      expense.currency === trip.base_currency
+        ? expense.home_amount_minor
+        : expense.amount_minor;
+    return homeAmountField(currency, amount);
+  }
+
   const queryClient = useQueryClient();
   const expenseDraft = useExpenseDraft(uid, trip.id);
   const expensePhoto = expenseDraft.photo;
@@ -388,7 +506,7 @@ export function TripActivity({
       const { data, error } = await supabase
         .from("expenses")
         .select(
-          "*,amount_minor::text,expense_shares(trip_member_id,owed_minor::text)",
+          "*,amount_minor::text,home_amount_minor::text,expense_shares(trip_member_id,owed_minor::text)",
         )
         .eq("trip_id", trip.id)
         .is("deleted_at", null)
@@ -522,7 +640,7 @@ export function TripActivity({
   const serverBalancesQuery = useQuery({
     queryKey: ["balances", uid, trip.id],
     queryFn: async () => {
-      const { data, error } = await supabase.rpc("trip_balances", {
+      const { data, error } = await supabase.rpc("trip_currency_balances", {
         p_trip_id: trip.id,
       });
       if (error && mayUseOfflineCache(error)) {
@@ -548,29 +666,38 @@ export function TripActivity({
     enabled: organizer,
     queryFn: () => listExpenseReceiptCleanups(trip.id),
   });
-  const balances = useMemo(
-    () =>
-      serverBalancesQuery.data?.length
-        ? new Map<string, bigint>(
-            serverBalancesQuery.data.map((row) => [
+  const settlementCurrency = (settlement: Settlement) =>
+    settlement.currency ?? trip.base_currency;
+  const currencies = new Set([
+    trip.base_currency,
+    ...expenses.map((expense) => expense.currency),
+    ...(serverBalancesQuery.data ?? []).map(
+      (row) => row.currency ?? trip.base_currency,
+    ),
+    ...(settlementsQuery.data ?? []).map(settlementCurrency),
+  ]);
+  const currencyBalances = [...currencies].map((currency) => {
+    const serverRows = serverBalancesQuery.data?.filter(
+      (row) => (row.currency ?? trip.base_currency) === currency,
+    );
+    return {
+      currency,
+      balances: serverRows?.length
+        ? new Map(
+            serverRows.map((row) => [
               row.trip_member_id,
               BigInt(row.net_minor),
             ]),
           )
         : calculateBalances(
-            tripMembers.map((m) => ({ id: m.id })),
-            expenses.map((e) => ({
-              paid_by_member_id: e.paid_by_member_id,
-              amount_minor: e.amount_minor,
-              shares: e.shares?.map((s) => ({
-                trip_member_id: s.trip_member_id,
-                owed_minor: s.owed_minor,
-              })),
-            })),
-            settlementsQuery.data ?? [],
+            tripMembers,
+            expenses.filter((expense) => expense.currency === currency),
+            (settlementsQuery.data ?? []).filter(
+              (settlement) => settlementCurrency(settlement) === currency,
+            ),
           ),
-    [tripMembers, expenses, settlementsQuery.data, serverBalancesQuery.data],
-  );
+    };
+  });
   const balancesAvailable =
     serverBalancesQuery.data != null ||
     (expensesQuery.data != null && settlementsQuery.data != null);
@@ -578,35 +705,45 @@ export function TripActivity({
     settlementsQuery.data?.filter(
       (settlement) => settlement.status === "pending",
     ) ?? [];
-  const settlements = suggestSettlements(balances).filter(
-    (suggestion) =>
-      !pendingSettlements.some(
-        (pending) =>
-          pending.from_member_id === suggestion.from &&
-          pending.to_member_id === suggestion.to,
-      ),
+  const settlements = currencyBalances.flatMap(({ currency, balances }) =>
+    suggestSettlements(balances)
+      .filter(
+        (suggestion) =>
+          !pendingSettlements.some(
+            (pending) =>
+              pending.from_member_id === suggestion.from &&
+              pending.to_member_id === suggestion.to &&
+              settlementCurrency(pending) === currency,
+          ),
+      )
+      .map((suggestion) => ({ ...suggestion, currency })),
   );
-  function balanceLabel(value: bigint) {
-    if (value === 0n) return tr("Settled up", "ชำระครบแล้ว");
-    const amount = formatMinor(
-      value < 0n ? -value : value,
-      trip.base_currency,
-      thai ? "th-TH" : "en",
-    );
-    return value < 0n
-      ? tr(`Owes ${amount}`, `ต้องจ่าย ${amount}`)
-      : tr(`Is owed ${amount}`, `จะได้รับคืน ${amount}`);
+  function balanceLabel(memberId: string) {
+    const labels = currencyBalances.flatMap(({ currency, balances }) => {
+      const value = balances.get(memberId) ?? 0n;
+      if (value === 0n) return [];
+      const amount = formatMinor(value < 0n ? -value : value, currency, locale);
+      return [
+        value < 0n
+          ? tr(`Owes ${amount}`, `ต้องจ่าย ${amount}`)
+          : tr(`Is owed ${amount}`, `จะได้รับคืน ${amount}`),
+      ];
+    });
+    return labels.length ? labels.join(" · ") : tr("Settled up", "ชำระครบแล้ว");
   }
-  function settlementLabel(from: string, to: string, amount: string | bigint) {
+  function settlementLabel(
+    from: string,
+    to: string,
+    amount: string | bigint,
+    currency: string,
+  ) {
     return (
       <>
         {tripMembers.find((member) => member.id === from)?.display_name}{" "}
         {tr("pays", "จ่ายให้")}{" "}
         {tripMembers.find((member) => member.id === to)?.display_name}
         {" · "}
-        <strong>
-          {formatMinor(amount, trip.base_currency, thai ? "th-TH" : "en")}
-        </strong>
+        <strong>{formatMinor(amount, currency, locale)}</strong>
       </>
     );
   }
@@ -842,11 +979,12 @@ export function TripActivity({
     from: string,
     to: string,
     amountMinor: bigint,
+    currency: string,
   ) {
     if (settlementInFlight.current) return;
     settlementInFlight.current = true;
     setSettlementBusy(true);
-    const attemptKey = `${from}:${to}:${amountMinor}`;
+    const attemptKey = `${from}:${to}:${currency}:${amountMinor}`;
     const operationId = settlementAttempts.current.get(attemptKey) ?? id();
     settlementAttempts.current.set(attemptKey, operationId);
     try {
@@ -855,6 +993,7 @@ export function TripActivity({
         p_from_member_id: from,
         p_to_member_id: to,
         p_amount_minor: amountMinor.toString(),
+        ...(currency !== trip.base_currency ? { p_currency: currency } : {}),
         p_operation_id: operationId,
       });
       if (error) {
@@ -916,30 +1055,14 @@ export function TripActivity({
       .filter((m) => f.get(`share-${m.id}`) === "on")
       .map((m) => m.id);
     try {
-      const amount = parseMajorAmount(
-        String(f.get("amount")),
-        trip.base_currency,
-        thai ? "th-TH" : "en",
-      );
-      if (amount <= 0n)
-        throw new Error(
-          tr("Amount must be greater than zero.", "จำนวนเงินต้องมากกว่าศูนย์"),
-        );
-      if (amount > BigInt(Number.MAX_SAFE_INTEGER))
-        throw new Error(
-          tr(
-            "Amount exceeds the supported limit.",
-            "จำนวนเงินสูงเกินที่ระบบรองรับ",
-          ),
-        );
-      const shares = splitAmount(Number(amount), selected);
+      const amounts = readExpenseAmounts(f, home);
+      const shares = splitAmount(Number(amounts.p_amount_minor), selected);
       const payer = String(f.get("payer"));
       const op = id();
       const payload = {
         p_trip_id: trip.id,
         p_payer_member_id: payer,
-        p_amount_minor: amount.toString(),
-        p_currency: trip.base_currency,
+        ...amounts,
         p_description: String(f.get("description")),
         p_expense_date: f.get("expenseDate") || null,
         p_expense_time: f.get("expenseTime") || null,
@@ -1085,18 +1208,7 @@ export function TripActivity({
     e.preventDefault();
     const f = new FormData(e.currentTarget as HTMLFormElement);
     try {
-      const amount = parseMajorAmount(
-        String(f.get("amount")),
-        expense.currency,
-        thai ? "th-TH" : "en",
-      );
-      if (amount <= 0n || amount > BigInt(Number.MAX_SAFE_INTEGER))
-        throw new Error(
-          tr(
-            "Enter a valid supported amount.",
-            "กรุณาตรวจสอบจำนวนเงินแล้วกรอกใหม่",
-          ),
-        );
+      const amounts = readExpenseAmounts(f, expenseHomeCode(expense));
       const selected = approved
         .filter((m) => f.get(`share-${m.id}`) === "on")
         .map((m) => m.id);
@@ -1105,13 +1217,14 @@ export function TripActivity({
         p_expense_id: expense.id,
         p_expected_version: expense.version ?? 1,
         p_payer_member_id: String(f.get("payer")),
-        p_amount_minor: amount.toString(),
-        p_currency: expense.currency,
+        ...amounts,
         p_description: String(f.get("description")),
-        p_shares: splitAmount(Number(amount), selected).map((s) => ({
-          member_id: s.memberId,
-          owed_minor: String(s.owedMinor),
-        })),
+        p_shares: splitAmount(Number(amounts.p_amount_minor), selected).map(
+          (s) => ({
+            member_id: s.memberId,
+            owed_minor: String(s.owedMinor),
+          }),
+        ),
         p_operation_id: id(),
         p_expense_date: f.get("expenseDate") || null,
         p_expense_time: f.get("expenseTime") || null,
@@ -1920,9 +2033,20 @@ export function TripActivity({
                     thai ? "th-TH" : "en",
                   )}
                   inputMode="decimal"
-                  required
+                  required={!home}
                 />
               </label>
+              {home && (
+                <>
+                  {homeAmountField(home)}
+                  <p class="expense-meta">
+                    {tr(
+                      "Enter one or both amounts. If you enter both, the split uses the trip amount.",
+                      "กรอกหนึ่งหรือทั้งสองจำนวน หากกรอกทั้งสองจำนวน ระบบจะหารจากยอดในสกุลเงินทริป",
+                    )}
+                  </p>
+                </>
+              )}
               <label>
                 {tr("Paid by", "ผู้จ่าย")}
                 <select name="payer" required>
@@ -2010,11 +2134,43 @@ export function TripActivity({
               </Button>
             </form>
           </details>
+          <ExpenseCurrencySettings
+            key={`${homeKey}:${trip.base_currency}`}
+            primary={trip.base_currency}
+            home={home}
+            tr={tr}
+            onSave={(value) => {
+              if (value) {
+                localStorage.setItem(
+                  homeKey,
+                  JSON.stringify({
+                    currency: value,
+                    primary: trip.base_currency,
+                  }),
+                );
+              } else localStorage.removeItem(homeKey);
+              setHomeOverride({
+                key: homeKey,
+                primary: trip.base_currency,
+                value,
+              });
+            }}
+          />
+          {me && (
+            <ExpenseExport
+              key={homeKey}
+              trip={trip}
+              expenses={expensesQuery.data}
+              members={tripMembers}
+              tr={tr}
+              thai={thai}
+            />
+          )}
           {me && (
             <section class="expense-personal">
               <h3>{tr("Your balance", "ยอดของคุณ")}</h3>
               {balancesAvailable ? (
-                <p>{balanceLabel(balances.get(me.id) ?? 0n)}</p>
+                <p>{balanceLabel(me.id)}</p>
               ) : (
                 <p role="status" class="expense-meta">
                   {expensesQuery.isError || settlementsQuery.isError
@@ -2036,7 +2192,7 @@ export function TripActivity({
                         ? ` (${tr("removed", "ถูกนำออกจากทริปแล้ว")})`
                         : ""}
                     </span>
-                    <span>{balanceLabel(balances.get(member.id) ?? 0n)}</span>
+                    <span>{balanceLabel(member.id)}</span>
                   </li>
                 ))}
               </ul>
@@ -2055,12 +2211,15 @@ export function TripActivity({
               )}
               <ul class="expense-settlements">
                 {settlements.map((suggestion) => (
-                  <li key={`${suggestion.from}:${suggestion.to}`}>
+                  <li
+                    key={`${suggestion.from}:${suggestion.to}:${suggestion.currency}`}
+                  >
                     <span>
                       {settlementLabel(
                         suggestion.from,
                         suggestion.to,
                         suggestion.amountMinor,
+                        suggestion.currency,
                       )}
                     </span>
                     {trip.status === "active" &&
@@ -2076,6 +2235,7 @@ export function TripActivity({
                               suggestion.from,
                               suggestion.to,
                               suggestion.amountMinor,
+                              suggestion.currency,
                             )
                           }
                         >
@@ -2095,6 +2255,7 @@ export function TripActivity({
                           payment.from_member_id,
                           payment.to_member_id,
                           payment.amount_minor,
+                          settlementCurrency(payment),
                         )}
                       </span>
                       <p class="expense-meta">
@@ -2168,13 +2329,7 @@ export function TripActivity({
               >
                 <div class="expense-record-heading">
                   <h4>{e.description}</h4>
-                  <strong>
-                    {formatMinor(
-                      e.amount_minor,
-                      e.currency,
-                      thai ? "th-TH" : "en",
-                    )}
-                  </strong>
+                  <strong>{expenseAmountLabel(e)}</strong>
                   {organizer && !senior && trip.status === "active" && (
                     <OverflowMenu
                       label={tr(
@@ -2216,6 +2371,7 @@ export function TripActivity({
                     </>
                   )}
                 </p>
+                {expenseRateLabel(e)}
                 {!!e.shares?.length && (
                   <details class="expense-extra">
                     <summary>
@@ -2231,11 +2387,7 @@ export function TripActivity({
                             )?.display_name ?? tr("Unknown", "ไม่ทราบ")}
                           </span>
                           <span>
-                            {formatMinor(
-                              share.owed_minor,
-                              e.currency,
-                              thai ? "th-TH" : "en",
-                            )}
+                            {formatMinor(share.owed_minor, e.currency, locale)}
                           </span>
                         </li>
                       ))}
@@ -2268,17 +2420,8 @@ export function TripActivity({
                               <>
                                 <br />
                                 {tr("Amount", "จำนวนเงิน")}:{" "}
-                                {formatMinor(
-                                  previous.amount_minor,
-                                  previous.currency,
-                                  thai ? "th-TH" : "en",
-                                )}{" "}
-                                →{" "}
-                                {formatMinor(
-                                  corrected.amount_minor,
-                                  corrected.currency,
-                                  thai ? "th-TH" : "en",
-                                )}
+                                {expenseAmountLabel(previous)} →{" "}
+                                {expenseAmountLabel(corrected)}
                                 {previous.description !==
                                 corrected.description ? (
                                   <>
@@ -2325,28 +2468,33 @@ export function TripActivity({
                       </label>
                       <label>
                         {tr(
-                          `Amount (${e.currency})`,
-                          `จำนวนเงิน (${e.currency})`,
+                          `Amount (${trip.base_currency})`,
+                          `จำนวนเงิน (${trip.base_currency})`,
                         )}
                         <input
                           name="amount"
                           type="number"
                           min={currencyIncrement(
-                            e.currency,
+                            trip.base_currency,
                             thai ? "th-TH" : "en",
                           )}
                           step={currencyIncrement(
-                            e.currency,
+                            trip.base_currency,
                             thai ? "th-TH" : "en",
                           )}
-                          required
-                          defaultValue={minorToMajorInput(
-                            e.amount_minor,
-                            e.currency,
-                            thai ? "th-TH" : "en",
-                          )}
+                          required={!expenseHomeCode(e)}
+                          defaultValue={
+                            e.currency === trip.base_currency
+                              ? minorToMajorInput(
+                                  e.amount_minor,
+                                  trip.base_currency,
+                                  thai ? "th-TH" : "en",
+                                )
+                              : undefined
+                          }
                         />
                       </label>
+                      {correctionHomeField(e)}
                       <label>
                         {tr("Paid by", "ผู้จ่าย")}
                         <select

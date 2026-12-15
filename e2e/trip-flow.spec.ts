@@ -47,6 +47,8 @@ type FixtureRpcArgs = {
   p_payer_member_id?: string;
   p_amount_minor?: string;
   p_currency?: string;
+  p_home_amount_minor?: string;
+  p_home_currency?: string;
   p_operation_id?: string;
   p_description?: string;
   p_expense_id?: string;
@@ -64,6 +66,7 @@ async function installFixture(
   options: {
     guest?: boolean;
     currency?: string;
+    archived?: boolean;
     participant?: boolean;
     editor?: boolean;
     linkedMember?: boolean;
@@ -85,7 +88,7 @@ async function installFixture(
     end_date: "2026-11-04",
     timezone: "Asia/Bangkok",
     base_currency: options.currency ?? "THB",
-    status: "active",
+    status: options.archived ? "archived" : "active",
   };
   const emergencyCards = [
     {
@@ -290,6 +293,7 @@ async function installFixture(
   const receiptStorageEvents: string[] = [];
   const receiptDownloads: { path: string; authorization: string }[] = [];
   const lifecycleEvents: string[] = [];
+  let savedExpenseCount = 0;
   let savedExpense: FixtureRpcArgs | undefined;
   let failExpenseOnce = false;
   let savedCorrection: FixtureRpcArgs | undefined;
@@ -598,11 +602,16 @@ async function installFixture(
     } else if (fn === "create_expense") {
       savedExpense = args;
       const exp = {
-        id: "expense-added",
+        id:
+          savedExpenseCount++ === 0
+            ? "expense-added"
+            : `expense-added-${savedExpenseCount}`,
         trip_id: tripId,
         paid_by_member_id: args.p_payer_member_id,
         amount_minor: args.p_amount_minor,
-        currency: trip.base_currency,
+        currency: args.p_currency,
+        home_currency: args.p_home_currency,
+        home_amount_minor: args.p_home_amount_minor,
         description: args.p_description,
         created_at: new Date().toISOString(),
         expense_date: args.p_expense_date,
@@ -624,6 +633,9 @@ async function installFixture(
               ...expense,
               description: args.p_description,
               amount_minor: args.p_amount_minor,
+              currency: args.p_currency,
+              home_currency: args.p_home_currency,
+              home_amount_minor: args.p_home_amount_minor,
               paid_by_member_id: args.p_payer_member_id,
               expense_date: args.p_expense_date,
               expense_time: args.p_expense_time,
@@ -4759,4 +4771,117 @@ test("full itinerary PDF can be downloaded and shared as an attachment", async (
     "data-shared-file",
     file.suggestedFilename(),
   );
+});
+
+test("reports home currency and exports after the destination end date", async ({
+  page,
+}, testInfo) => {
+  await page.clock.install({ time: new Date("2026-11-04T16:59:00Z") });
+  const fixture = await installFixture(page);
+  await page.goto("/");
+  await openTrip(page);
+  await page
+    .getByRole("navigation", { name: "Trip sections" })
+    .getByRole("button", { name: "Expenses", exact: true })
+    .click();
+
+  await expect(page.getByText("Export expenses", { exact: true })).toHaveCount(
+    0,
+  );
+  const currencySummary = page.getByText("Currency · THB", { exact: true });
+  await currencySummary.focus();
+  await currencySummary.press("Enter");
+  await page.getByLabel("Home currency (secondary)").selectOption("JPY");
+  await page.getByRole("button", { name: "Save currencies" }).click();
+  const entry = page.locator(".expense-entry");
+  await entry.locator(":scope > summary").click();
+  await entry.getByLabel("What was it for?").fill("Dual charge");
+  await entry.getByLabel("Amount (THB)", { exact: true }).fill("9");
+  await entry.getByLabel("Home amount (JPY)").fill("38");
+  await entry.getByRole("button", { name: "Save expense" }).click();
+  const dual = page.locator("article").filter({ hasText: "Dual charge" });
+  await expect(dual).toContainText("9.00 THB · 38 JPY");
+  await expect(dual).toContainText("1 THB ≈ 4.2222222 JPY");
+  expect(fixture.getSavedExpense()).toMatchObject({
+    p_currency: "THB",
+    p_home_currency: "JPY",
+    p_home_amount_minor: "38",
+  });
+  await chooseOverflowAction(dual, "Dual charge", "Correct expense");
+  await dual.getByLabel("Home amount (JPY)").fill("42");
+  await dual.getByRole("button", { name: "Save correction" }).click();
+  await expect(dual).toContainText("9.00 THB · 42 JPY");
+  await expect(dual).toContainText("1 THB ≈ 4.6666667 JPY");
+
+  if (
+    !(await entry
+      .locator(":scope > summary")
+      .evaluate((el) => (el.parentElement as HTMLDetailsElement).open))
+  ) {
+    await entry.locator(":scope > summary").click();
+  }
+  await entry.getByLabel("What was it for?").fill("Home-only charge");
+  await entry.getByLabel("Home amount (JPY)").fill("500");
+  await entry.getByRole("button", { name: "Save expense" }).click();
+  const homeOnly = page
+    .locator("article")
+    .filter({ hasText: "Home-only charge" });
+  await expect(homeOnly).toContainText("500 JPY");
+  await expect(homeOnly).not.toContainText("Exchange rate");
+  await expect(page.locator(".expense-personal")).toContainText(
+    "Is owed 250 JPY",
+  );
+  await expect(page.locator(".expense-settlements")).toContainText("250 JPY");
+  expect(fixture.getSavedExpense()).toMatchObject({
+    p_currency: "JPY",
+    p_amount_minor: "500",
+    p_home_only: true,
+  });
+
+  await page.reload();
+  await expect(dual).toContainText("9.00 THB · 42 JPY");
+  await expect(dual).toContainText("1 THB ≈ 4.6666667 JPY");
+  await expect(homeOnly).toContainText("500 JPY");
+  await expect(page.getByText("Currencies · THB / JPY")).toBeVisible();
+
+  await page.clock.fastForward(90_000);
+  await page.getByText("Export expenses", { exact: true }).click();
+  await expect(
+    page.getByRole("link", { name: "Open Google Sheets" }),
+  ).toHaveAttribute("href", "https://sheets.google.com/");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download Excel (.xlsx)" }).click();
+  const workbook = await download;
+  expect(workbook.suggestedFilename()).toBe("Bangkok Weekend-expenses.xlsx");
+  const path = testInfo.outputPath(workbook.suggestedFilename());
+  await workbook.saveAs(path);
+  const bytes = await readFile(path);
+  expect(bytes.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 3, 4]));
+
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.getByRole("button", { name: "ไทย / English" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(
+    page.getByRole("button", { name: "ดาวน์โหลด Excel (.xlsx)" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "เปิด Google Sheets" }),
+  ).toBeVisible();
+});
+
+test("an approved traveler can export expenses from an archived trip", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date("2026-11-04T16:59:00Z"));
+  await installFixture(page, { archived: true, participant: true });
+  await page.goto("/");
+  await openTrip(page);
+  await page
+    .getByRole("navigation", { name: "Trip sections" })
+    .getByRole("button", { name: "Expenses", exact: true })
+    .click();
+  await page.getByText("Export expenses", { exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Download Excel (.xlsx)" }),
+  ).toBeEnabled();
 });
