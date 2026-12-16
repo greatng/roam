@@ -603,6 +603,10 @@ async function installFixture(
           )
         : [...stays, stay];
       result = stay;
+    } else if (fn === "rename_expense_group") {
+      const group = trips.find((t) => t.id === args.p_trip_id);
+      if (group) group.title = String(args.p_title);
+      result = null;
     } else if (fn === "create_expense_group") {
       const groupId = "55555555-5555-4555-8555-555555555556";
       const group = {
@@ -5105,14 +5109,32 @@ test("creates a subgroup and keeps its expense out of the whole-trip ledger", as
     path: testInfo.outputPath("group-ledger.png"),
   });
   await page.getByRole("button", { name: "Expense options" }).click();
+  const rename = page.getByRole("button", { name: "Rename group" });
+  await rename.click();
+  const name = page.getByLabel("Group name");
+  await expect(name).toHaveValue("Matcha Group");
+  await name.fill("Unused");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Expense options" }).click();
+  await rename.click();
+  await expect(name).toHaveValue("Matcha Group");
+  await name.fill("   ");
+  await page.getByRole("button", { name: "Save name" }).click();
+  await expect(page.getByRole("alert")).toContainText("Enter a group name");
+  await name.fill("  Tea Group  ");
+  await page.getByRole("button", { name: "Save name" }).click();
+  await expect(group.locator("option:checked")).toContainText("Tea Group");
+  await expect(group).toHaveValue("55555555-5555-4555-8555-555555555556");
+  await expect(
+    page.getByRole("heading", { name: "Matcha latte" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Expense options" }).click();
   await expect(
     page.getByText("Export expenses", { exact: true }),
   ).toBeVisible();
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download Excel (.xlsx)" }).click();
-  expect((await download).suggestedFilename()).toBe(
-    "Matcha Group-expenses.xlsx",
-  );
+  expect((await download).suggestedFilename()).toBe("Tea Group-expenses.xlsx");
   await page.keyboard.press("Escape");
   await group.selectOption("");
   await expect(
