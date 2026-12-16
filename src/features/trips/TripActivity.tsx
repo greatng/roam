@@ -2517,13 +2517,25 @@ export function TripActivity({
                       {correctionHomeField(e)}
                       <label>
                         {tr("Paid by", "ผู้จ่าย")}
-                        <select
-                          name="payer"
-                          required
-                          defaultValue={e.paid_by_member_id}
-                        >
+                        <select name="payer" required>
+                          {!approved.some(
+                            (m) => m.id === e.paid_by_member_id,
+                          ) && (
+                            <option value="" selected disabled>
+                              {tr(
+                                "Select an eligible payer",
+                                "เลือกผู้จ่ายที่ยังอยู่ในทริป",
+                              )}
+                            </option>
+                          )}
                           {approved.map((m) => (
-                            <option value={m.id}>{m.display_name}</option>
+                            <option
+                              key={m.id}
+                              value={m.id}
+                              selected={m.id === e.paid_by_member_id}
+                            >
+                              {m.display_name}
+                            </option>
                           ))}
                         </select>
                       </label>

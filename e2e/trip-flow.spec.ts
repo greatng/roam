@@ -822,6 +822,7 @@ for (const { currency, valid, invalid, minor, corrected, correctedMinor } of [
     await entry
       .getByLabel("What was it for?")
       .fill(`Currency test ${currency}`);
+    await entry.getByLabel("Paid by").selectOption(bob);
     await entry
       .getByRole("button", { name: "Save expense", exact: true })
       .click();
@@ -834,6 +835,7 @@ for (const { currency, valid, invalid, minor, corrected, correctedMinor } of [
     await expense.getByRole("button", { name: /Options for/ }).click();
     await expense.getByRole("menuitem", { name: "Correct expense" }).click();
     const correction = expense.locator("form");
+    await expect(correction.getByLabel("Paid by")).toHaveValue(bob);
     const correctionAmount = correction.getByLabel(`Amount (${currency})`);
     expect(
       await correctionAmount.evaluate(
@@ -846,7 +848,25 @@ for (const { currency, valid, invalid, minor, corrected, correctedMinor } of [
       .click();
     await expect
       .poll(() => fixture.getSavedCorrection())
-      .toMatchObject({ p_amount_minor: correctedMinor, p_currency: currency });
+      .toMatchObject({
+        p_amount_minor: correctedMinor,
+        p_currency: currency,
+        p_payer_member_id: bob,
+      });
+    await expect(
+      expense.getByText("Paid by: Niran", { exact: false }),
+    ).toBeVisible();
+
+    await chooseOverflowAction(
+      expense,
+      `Currency test ${currency}`,
+      "Correct expense",
+    );
+    await correction.getByLabel("Paid by").selectOption(alice);
+    await correction.getByRole("button", { name: "Save correction" }).click();
+    await expect(
+      expense.getByText("Paid by: Mali", { exact: false }),
+    ).toBeVisible();
   });
 }
 
