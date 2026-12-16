@@ -165,6 +165,62 @@ test("expense deletion preserves history, blocks replay and rejects stale receip
       { currency: "JPY", net_minor: "250" },
       { currency: "USD", net_minor: "50" },
     ]);
+    const rootBalanceBeforeGroup = (await db.query(currencyBalances)).rows;
+    await db.exec(`set request.jwt.claim.sub='${guest}'`);
+    const { rows: [{ id: group }] } = await db.query<{ id: string }>(
+      "select create_expense_group($1, $2, $3) id", [trip, "Matcha Group", [observerMember]],
+    );
+    const groupMembers = (await db.query<{id: string; user_id: string}>(
+      "select id,user_id from trip_members where trip_id=$1", [group],
+    )).rows;
+    const groupPayer = groupMembers.find((member) => member.user_id === guest)!.id;
+    const groupGuest = groupMembers.find((member) => member.user_id === outsider)!.id;
+    const groupShares = JSON.stringify([
+      {member_id: groupPayer, owed_minor: "750"},
+      {member_id: groupGuest, owed_minor: "250"},
+    ]);
+    const { rows: [{id: groupExpense}] } = await db.query<{id: string}>(
+      "select (create_expense($1,$2,'1000','USD','Matcha',$3,'30000000-0000-4000-8000-000000000009')).id",
+      [group, groupPayer, groupShares],
+    );
+    await db.query(`select correct_expense('${group}','${groupExpense}',1,'${groupPayer}','1000','USD','Matcha and milk',
+      '${groupShares}'::jsonb,'30000000-0000-4000-8000-000000000010')`);
+    await db.query(`select record_settlement('${group}','${groupGuest}','${groupPayer}','250',
+      '30000000-0000-4000-8000-000000000011')`);
+    const groupReceipt = (await db.query<{id: string; object_path: string}>(
+      "insert into expense_receipts(trip_id,expense_id,byte_size) values ($1,$2,128) returning id,object_path",
+      [group, groupExpense],
+    )).rows[0];
+    await db.query(
+      "insert into storage.objects(bucket_id,name,metadata) values ('expense-receipts',$1,$2)",
+      [groupReceipt.object_path, JSON.stringify({mimetype: "image/jpeg", size: 128})],
+    );
+    await db.query("update expense_receipts set status='ready' where id=$1", [groupReceipt.id]);
+    await expect(db.query("select create_invite($1,24,1)", [group])).rejects.toThrow(/do not accept/i);
+    await expect(db.query("select add_managed_member($1,'Other')", [group])).rejects.toThrow(/parent trip/i);
+
+    await db.exec(`set request.jwt.claim.sub='${outsider}'`);
+    expect((await db.query("select description from expenses where trip_id=$1", [group])).rows)
+      .toEqual([{description: "Matcha and milk"}]);
+    expect((await db.query("select name from storage.objects where name=$1", [groupReceipt.object_path])).rows)
+      .toHaveLength(1);
+
+    await db.exec(`set request.jwt.claim.sub='${organizer}'`);
+    for (const table of ["trips","trip_members","expenses","expense_shares","expense_revisions","settlements","expense_receipts"]) {
+      const column = table === "trips" ? "id" : "trip_id";
+      expect((await db.query(`select from ${table} where ${column}=$1`, [group])).rows).toHaveLength(0);
+    }
+    expect((await db.query("select name from storage.objects where name=$1", [groupReceipt.object_path])).rows)
+      .toHaveLength(0);
+    expect((await db.query("select * from trip_currency_balances($1)", [group])).rows).toHaveLength(0);
+    expect((await db.query(currencyBalances)).rows).toEqual(rootBalanceBeforeGroup);
+    await expect(db.query("select delete_expense($1,$2,2)", [group,groupExpense])).rejects.toThrow(/organizer/i);
+
+    await db.query("select remove_member($1)", [observerMember]);
+    await db.exec(`set request.jwt.claim.sub='${outsider}'`);
+    expect((await db.query("select description from expenses where trip_id=$1", [group])).rows).toHaveLength(0);
+    expect((await db.query("select * from trip_currency_balances($1)", [group])).rows).toHaveLength(0);
+
     await db.exec("set request.jwt.claim.sub='ffffffff-ffff-4fff-8fff-ffffffffffff'");
     expect((await db.query(currencyBalances)).rows).toHaveLength(0);
   } finally {

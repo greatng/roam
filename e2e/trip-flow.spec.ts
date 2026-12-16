@@ -340,9 +340,12 @@ async function installFixture(
     if (table === "nightly_destinations") data = nights;
     if (table === "stays") data = stays;
     if (table === "expenses") {
-      data = expenses;
+      const requestedTrip = url.searchParams.get("trip_id")?.slice(3);
+      data = expenses.filter(
+        (expense) => !requestedTrip || expense.trip_id === requestedTrip,
+      );
       if (url.searchParams.get("deleted_at") === "is.null")
-        data = expenses.filter((expense) => expense.deleted_at == null);
+        data = data.filter((expense) => expense.deleted_at == null);
     }
     if (table === "expense_receipts") data = receipts;
     if (table === "emergency_cards") data = emergencyCards;
@@ -599,6 +602,31 @@ async function installFixture(
           )
         : [...stays, stay];
       result = stay;
+    } else if (fn === "create_expense_group") {
+      const groupId = "55555555-5555-4555-8555-555555555556";
+      const group = {
+        ...trip,
+        id: groupId,
+        title: String(args.p_title),
+        expense_parent_trip_id: trip.id,
+      };
+      trips.push(group);
+      const included = new Set([
+        alice,
+        ...(Array.isArray(args.p_member_ids) ? args.p_member_ids : []),
+      ]);
+      members.push(
+        ...members
+          .filter(
+            (member) => member.trip_id === trip.id && included.has(member.id),
+          )
+          .map((member) => ({
+            ...member,
+            id: `group-${member.id}`,
+            trip_id: groupId,
+          })),
+      );
+      result = groupId;
     } else if (fn === "create_expense") {
       savedExpense = args;
       const exp = {
@@ -606,7 +634,7 @@ async function installFixture(
           savedExpenseCount++ === 0
             ? "expense-added"
             : `expense-added-${savedExpenseCount}`,
-        trip_id: tripId,
+        trip_id: args.p_trip_id,
         paid_by_member_id: args.p_payer_member_id,
         amount_minor: args.p_amount_minor,
         currency: args.p_currency,
@@ -4978,4 +5006,67 @@ test("saves percentage and exact expense shares as amounts", async ({
       { member_id: alice, owed_minor: "600" },
       { member_id: bob, owed_minor: "401" },
     ]);
+});
+
+test("creates a subgroup and keeps its expense out of the whole-trip ledger", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date("2026-11-05T04:00:00Z"));
+  const fixture = await installFixture(page, { linkedMember: true });
+  await page.goto("/");
+  await openTrip(page);
+  await page
+    .getByRole("navigation", { name: "Trip sections" })
+    .getByRole("button", { name: "Expenses", exact: true })
+    .click();
+  await page.getByText("Create expense group", { exact: true }).click();
+  await page.getByLabel("Group name").fill("Matcha Group");
+  await page
+    .getByRole("group", { name: "Group members" })
+    .getByLabel("Niran")
+    .check();
+  await page.getByRole("button", { name: "Create group", exact: true }).click();
+  const group = page.getByRole("combobox", {
+    name: "Expense group",
+    exact: true,
+  });
+  await expect(group).toHaveValue("55555555-5555-4555-8555-555555555556");
+  const entry = page.locator(".expense-entry");
+  await entry.locator(":scope > summary").click();
+  await entry.getByLabel("What was it for?").fill("Matcha latte");
+  await entry.getByLabel("Amount (THB)", { exact: true }).fill("100");
+  await entry.getByLabel("Split method").selectOption("percentage");
+  await entry.getByLabel("Percentage for Mali").fill("70");
+  await entry.getByLabel("Percentage for Niran").fill("30");
+  await entry
+    .getByRole("button", { name: "Save expense", exact: true })
+    .click();
+  await expect
+    .poll(() => fixture.getSavedExpense())
+    .toMatchObject({
+      p_trip_id: "55555555-5555-4555-8555-555555555556",
+      p_shares: [
+        { member_id: `group-${alice}`, owed_minor: "7000" },
+        { member_id: `group-${bob}`, owed_minor: "3000" },
+      ],
+    });
+  await expect(
+    page.getByRole("heading", { name: "Matcha latte" }),
+  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Airport taxi" })).toHaveCount(
+    0,
+  );
+  await page.getByText("Export expenses", { exact: true }).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download Excel (.xlsx)" }).click();
+  expect((await download).suggestedFilename()).toBe(
+    "Matcha Group-expenses.xlsx",
+  );
+  await group.selectOption("");
+  await expect(
+    page.getByRole("heading", { name: "Airport taxi" }),
+  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Matcha latte" })).toHaveCount(
+    0,
+  );
 });

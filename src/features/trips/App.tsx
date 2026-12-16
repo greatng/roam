@@ -40,6 +40,8 @@ type TripRow = {
   id: string;
   title: string;
   base_currency: string;
+  timezone: string;
+  expense_parent_trip_id?: string | null;
   status: string;
   start_date: string;
   end_date: string;
@@ -317,7 +319,9 @@ export function App() {
     if (r.error) throw r.error;
     return r.data;
   }
-  const tripChoices = trips.data?.filter((trip) => trip.id !== selectedId);
+  const tripChoices = trips.data?.filter(
+    (trip) => !trip.expense_parent_trip_id && trip.id !== selectedId,
+  );
   const hasActiveTrip = trips.data?.some((trip) => trip.id === selectedId);
   const showTripControls = members.data && hasActiveTrip;
   const TripTitle = isInvitation ? "h2" : "h1";
@@ -753,7 +757,9 @@ export function App() {
             </section>
           )}
         {trips.data
-          ?.filter((trip) => trip.id === selectedId)
+          ?.filter(
+            (trip) => !trip.expense_parent_trip_id && trip.id === selectedId,
+          )
           .map((trip) => {
             const org = members.data?.some(
               (m) =>
@@ -779,6 +785,9 @@ export function App() {
                     key={trip.id}
                     trip={trip}
                     members={members.data}
+                    expenseGroups={trips.data?.filter(
+                      (group) => group.expense_parent_trip_id === trip.id,
+                    )}
                     uid={uid}
                     thai={thai.value}
                     refreshStatus={refreshStatus}
