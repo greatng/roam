@@ -4919,3 +4919,63 @@ test("an approved traveler can export expenses from an archived trip", async ({
     page.getByRole("button", { name: "Download Excel (.xlsx)" }),
   ).toBeEnabled();
 });
+
+test("saves percentage and exact expense shares as amounts", async ({
+  page,
+}) => {
+  const fixture = await installFixture(page);
+  await page.goto("/");
+  await openTrip(page);
+  await page
+    .getByRole("navigation", { name: "Trip sections" })
+    .getByRole("button", { name: "Expenses", exact: true })
+    .click();
+  const entry = page.locator(".expense-entry");
+  await entry.locator(":scope > summary").click();
+  await entry.getByLabel("What was it for?").fill("Uneven drinks");
+  await entry.getByLabel("Amount (THB)", { exact: true }).fill("10.01");
+  await entry.getByLabel("Split method").selectOption("percentage");
+  await entry.getByLabel("Percentage for Mali").fill("75");
+  await entry.getByLabel("Percentage for Niran").fill("20");
+  await entry.getByRole("button", { name: "Save expense" }).click();
+  await expect(
+    page.getByText("Percentages must add up to 100%.", { exact: true }),
+  ).toBeVisible();
+  await entry.getByLabel("Percentage for Niran").fill("25");
+  await entry.getByRole("button", { name: "Save expense" }).click();
+  await expect
+    .poll(() => fixture.getSavedExpense()?.p_shares)
+    .toEqual([
+      { member_id: alice, owed_minor: "751" },
+      { member_id: bob, owed_minor: "250" },
+    ]);
+
+  const record = page.locator("article").filter({ hasText: "Uneven drinks" });
+  await chooseOverflowAction(record, "Uneven drinks", "Correct expense");
+  const editor = record.getByRole("form", { name: "Correct expense" });
+  await expect(editor.getByLabel("Split method")).toHaveValue("amount");
+  await expect(editor.getByLabel("Amount for Mali")).toHaveValue("7.51");
+  await editor.getByLabel("Description").fill("Drinks and snack");
+  await editor.getByRole("button", { name: "Save correction" }).click();
+  await expect
+    .poll(() => fixture.getSavedCorrection()?.p_shares)
+    .toEqual([
+      { member_id: alice, owed_minor: "751" },
+      { member_id: bob, owed_minor: "250" },
+    ]);
+
+  const corrected = page
+    .locator("article")
+    .filter({ hasText: "Drinks and snack" });
+  await chooseOverflowAction(corrected, "Drinks and snack", "Correct expense");
+  const correction = corrected.getByRole("form", { name: "Correct expense" });
+  await correction.getByLabel("Amount for Mali").fill("6");
+  await correction.getByLabel("Amount for Niran").fill("4.01");
+  await correction.getByRole("button", { name: "Save correction" }).click();
+  await expect
+    .poll(() => fixture.getSavedCorrection()?.p_shares)
+    .toEqual([
+      { member_id: alice, owed_minor: "600" },
+      { member_id: bob, owed_minor: "401" },
+    ]);
+});

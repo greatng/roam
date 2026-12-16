@@ -25,7 +25,14 @@ export function parseMajorAmount(
   currency: string,
   locale: string,
 ) {
-  const digits = currencyDigits(currency, locale);
+  return parseDecimalUnits(value, currencyDigits(currency, locale));
+}
+
+export function parsePercentage(value: string) {
+  return parseDecimalUnits(value, 2);
+}
+
+function parseDecimalUnits(value: string, digits: number) {
   if (!/^\d+(?:\.\d*)?$/.test(value)) throw new Error("Enter a valid amount.");
   const [whole, fraction = ""] = value.split(".");
   if (fraction.length > digits)
@@ -169,4 +176,38 @@ export function expenseExchangeRate(
     currencyDigits(primary.currency, "en") -
     currencyDigits(additional.currency, "en");
   return (additionalAmount / primaryAmount) * 10 ** digits;
+}
+
+/** Allocate a full 100.00% in minor units, giving leftover units to the largest remainders. */
+export function splitByPercentage(
+  amountMinor: bigint,
+  shares: { memberId: string; basisPoints: bigint }[],
+): ParticipantShare[] {
+  const totalBasisPoints = 10_000n;
+  if (
+    shares.reduce((sum, share) => sum + share.basisPoints, 0n) !==
+    totalBasisPoints
+  )
+    throw new Error("Percentages must add up to 100%.");
+  const allocations = shares.map(({ memberId, basisPoints }) => {
+    const weighted = amountMinor * basisPoints;
+    return {
+      memberId,
+      owedMinor: weighted / totalBasisPoints,
+      remainder: weighted % totalBasisPoints,
+    };
+  });
+  let remaining =
+    amountMinor - allocations.reduce((sum, share) => sum + share.owedMinor, 0n);
+  for (const share of [...allocations].sort((a, b) =>
+    Number(b.remainder - a.remainder),
+  )) {
+    if (remaining === 0n) break;
+    share.owedMinor++;
+    remaining--;
+  }
+  return allocations.map(({ memberId, owedMinor }) => ({
+    memberId,
+    owedMinor: Number(owedMinor),
+  }));
 }

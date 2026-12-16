@@ -2223,3 +2223,9 @@ button.itinerary-fab {
 .expense-record :is(.expense-extra, .expense-history) + details {
   border-top: 1px solid var(--line);
 }
+
+.expense-split-fields:not(:has(option[value="percentage"]:checked)) .expense-split-percent,
+.expense-split-fields:not(:has(option[value="amount"]:checked)) .expense-split-amount,
+.expense-split-member:not(:has(input[type="checkbox"]:checked)) :is(.expense-split-percent, .expense-split-amount) {
+  display: none;
+}

@@ -43,7 +43,9 @@ import {
   expenseExchangeRate,
   currencyIncrement,
   parseMajorAmount,
+  parsePercentage,
   splitAmount,
+  splitByPercentage,
   suggestSettlements,
 } from "../expenses/money";
 import Plan from "../plan/Plan";
@@ -406,6 +408,147 @@ export function TripActivity({
     return primary
       ? minorToMajorInput(primary.amountMinor, primary.currency, locale)
       : undefined;
+  }
+
+  function expenseShares(
+    fields: FormData,
+    amountMinor: string,
+    currency: string,
+  ) {
+    const selected = approved
+      .filter(({ id }) => fields.get(`share-${id}`) === "on")
+      .map(({ id }) => id);
+    const total = BigInt(amountMinor);
+    const method = fields.get("splitMethod");
+    if (method === "percentage") {
+      const percentages = selected.map((memberId) => ({
+        memberId,
+        // Two percentage decimal places correspond to basis points.
+        basisPoints: parsePercentage(
+          String(fields.get(`percent-${memberId}`) ?? "").trim() || "0",
+        ),
+      }));
+      if (
+        percentages.reduce((sum, share) => sum + share.basisPoints, 0n) !==
+        10_000n
+      ) {
+        throw new Error(
+          tr("Percentages must add up to 100%.", "เปอร์เซ็นต์ต้องรวมเป็น 100%"),
+        );
+      }
+      return splitByPercentage(total, percentages);
+    }
+    if (method === "amount") {
+      const amounts = selected.map((memberId) => ({
+        memberId,
+        owedMinor: parseMajorAmount(
+          String(fields.get(`owed-${memberId}`) ?? "").trim() || "0",
+          currency,
+          locale,
+        ),
+      }));
+      if (
+        !amounts.length ||
+        amounts.reduce((sum, share) => sum + share.owedMinor, 0n) !== total
+      ) {
+        throw new Error(
+          tr(
+            `Shares must add up to ${formatMinor(total, currency, locale)}.`,
+            `ส่วนแบ่งต้องรวมเป็น ${formatMinor(total, currency, locale)}`,
+          ),
+        );
+      }
+      return amounts.map(({ memberId, owedMinor }) => ({
+        memberId,
+        owedMinor: Number(owedMinor),
+      }));
+    }
+    return splitAmount(Number(total), selected);
+  }
+
+  function splitFields(expense?: Expense) {
+    const saved = new Map(
+      expense?.shares?.map(({ trip_member_id, owed_minor }) => [
+        trip_member_id,
+        String(owed_minor),
+      ]),
+    );
+    const members = approved.filter(({ id }) => !expense || saved.has(id));
+    const total = Number(expense?.amount_minor ?? 0);
+    const equal =
+      !expense ||
+      !members.length ||
+      !Number.isSafeInteger(total) ||
+      splitAmount(
+        total,
+        members.map(({ id }) => id),
+      ).every(
+        ({ memberId, owedMinor }) => saved.get(memberId) === String(owedMinor),
+      );
+
+    return (
+      <fieldset class="expense-split-fields">
+        <legend>{tr("Split between", "หารกับใครบ้าง")}</legend>
+        <label>
+          {tr("Split method", "วิธีแบ่งค่าใช้จ่าย")}
+          <select name="splitMethod">
+            <option value="equal" selected={equal}>
+              {tr("Equally", "เท่ากัน")}
+            </option>
+            <option value="percentage">
+              {tr("By percentage", "ตามเปอร์เซ็นต์")}
+            </option>
+            <option value="amount" selected={!equal}>
+              {tr("By amount", "ตามจำนวนเงิน")}
+            </option>
+          </select>
+        </label>
+        <p class="expense-split-amount expense-meta">
+          {tr(
+            "Enter each share in the currency used for this split.",
+            "กรอกส่วนแบ่งแต่ละคนด้วยสกุลเงินที่ใช้หาร",
+          )}
+        </p>
+        {approved.map((member) => (
+          <div class="expense-split-member" key={member.id}>
+            <label class="check-option">
+              <input
+                type="checkbox"
+                name={`share-${member.id}`}
+                defaultChecked={!expense || saved.has(member.id)}
+              />
+              {member.display_name}
+            </label>
+            <label class="expense-split-percent">
+              {tr(
+                `Percentage for ${member.display_name}`,
+                `เปอร์เซ็นต์ของ ${member.display_name}`,
+              )}
+              <input name={`percent-${member.id}`} inputMode="decimal" />
+            </label>
+            <label class="expense-split-amount">
+              {tr(
+                `Amount for ${member.display_name}`,
+                `จำนวนเงินของ ${member.display_name}`,
+              )}
+              <input
+                name={`owed-${member.id}`}
+                inputMode="decimal"
+                defaultValue={
+                  expense && saved.has(member.id)
+                    ? minorToMajorInput(
+                        saved.get(member.id)!,
+                        expense.currency,
+                        locale,
+                      )
+                    : undefined
+                }
+              />
+            </label>
+          </div>
+        ))}
+      </fieldset>
+    );
   }
 
   const queryClient = useQueryClient();
@@ -1085,12 +1228,13 @@ export function TripActivity({
     setSavingExpense(true);
     const form = e.currentTarget as HTMLFormElement;
     const f = new FormData(form);
-    const selected = approved
-      .filter((m) => f.get(`share-${m.id}`) === "on")
-      .map((m) => m.id);
     try {
       const amounts = readExpenseAmounts(f);
-      const shares = splitAmount(Number(amounts.p_amount_minor), selected);
+      const shares = expenseShares(
+        f,
+        amounts.p_amount_minor,
+        amounts.p_currency,
+      );
       const payer = String(f.get("payer"));
       const op = id();
       const payload = {
@@ -1243,9 +1387,6 @@ export function TripActivity({
     const f = new FormData(e.currentTarget as HTMLFormElement);
     try {
       const amounts = readExpenseAmounts(f);
-      const selected = approved
-        .filter((m) => f.get(`share-${m.id}`) === "on")
-        .map((m) => m.id);
       const { error } = await supabase.rpc("correct_expense", {
         p_trip_id: trip.id,
         p_expense_id: expense.id,
@@ -1253,12 +1394,14 @@ export function TripActivity({
         p_payer_member_id: String(f.get("payer")),
         ...amounts,
         p_description: String(f.get("description")),
-        p_shares: splitAmount(Number(amounts.p_amount_minor), selected).map(
-          (s) => ({
-            member_id: s.memberId,
-            owed_minor: String(s.owedMinor),
-          }),
-        ),
+        p_shares: expenseShares(
+          f,
+          amounts.p_amount_minor,
+          amounts.p_currency,
+        ).map((share) => ({
+          member_id: share.memberId,
+          owed_minor: String(share.owedMinor),
+        })),
         p_operation_id: id(),
         p_expense_date: f.get("expenseDate") || null,
         p_expense_time: f.get("expenseTime") || null,
@@ -2086,19 +2229,7 @@ export function TripActivity({
                   ))}
                 </select>
               </label>
-              <fieldset>
-                <legend>{tr("Split between", "หารกับใครบ้าง")}</legend>
-                {approved.map((m) => (
-                  <label class="check-option">
-                    <input
-                      type="checkbox"
-                      name={`share-${m.id}`}
-                      defaultChecked
-                    />
-                    {m.display_name}
-                  </label>
-                ))}
-              </fieldset>
+              {splitFields()}
               <details class="expense-extra">
                 <summary>
                   {tr("How the split is rounded", "ระบบปัดเศษส่วนแบ่งอย่างไร")}
@@ -2539,21 +2670,7 @@ export function TripActivity({
                           ))}
                         </select>
                       </label>
-                      <fieldset>
-                        <legend>{tr("Split between", "หารกับใครบ้าง")}</legend>
-                        {approved.map((m) => (
-                          <label class="check-option">
-                            <input
-                              type="checkbox"
-                              name={`share-${m.id}`}
-                              defaultChecked={e.shares?.some(
-                                (s) => s.trip_member_id === m.id,
-                              )}
-                            />
-                            {m.display_name}
-                          </label>
-                        ))}
-                      </fieldset>
+                      {splitFields(e)}
                       <label>
                         {tr("Date (optional)", "วันที่ (ไม่บังคับ)")}
                         <input
