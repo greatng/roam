@@ -39,6 +39,7 @@ import {
 import {
   calculateBalances,
   currencyDigits,
+  enteredExpenseAmounts,
   expenseExchangeRate,
   currencyIncrement,
   parseMajorAmount,
@@ -284,22 +285,29 @@ export function TripActivity({
   const locale = thai ? "th-TH" : "en";
 
   function expenseAmountLabel(expense: ExpenseAmounts) {
-    const amount = formatMinor(expense.amount_minor, expense.currency, locale);
-    return expense.home_currency && expense.home_amount_minor != null
-      ? `${amount} · ${formatMinor(expense.home_amount_minor, expense.home_currency, locale)}`
-      : amount;
+    const { primary, additional } = enteredExpenseAmounts(
+      expense,
+      trip.base_currency,
+    );
+    return [primary, additional]
+      .filter((amount) => amount != null)
+      .map(({ amountMinor, currency }) =>
+        formatMinor(amountMinor, currency, locale),
+      )
+      .join(" · ");
   }
 
   function expenseRateLabel(expense: ExpenseAmounts) {
-    const rate = expenseExchangeRate(expense);
+    const amounts = enteredExpenseAmounts(expense, trip.base_currency);
+    const rate = expenseExchangeRate(amounts);
     if (rate == null) return null;
     const amount = new Intl.NumberFormat(locale, {
       maximumSignificantDigits: 8,
     }).format(rate);
     return (
       <p class="expense-meta">
-        {tr("Exchange rate", "อัตราแลกเปลี่ยน")} · 1 {expense.currency} ≈{" "}
-        {amount} {expense.home_currency}
+        {tr("Exchange rate", "อัตราแลกเปลี่ยน")} · 1 {amounts.primary?.currency}{" "}
+        ≈ {amount} {amounts.additional?.currency}
       </p>
     );
   }
@@ -329,22 +337,20 @@ export function TripActivity({
       );
     }
     const homeAmount = homeCode ? read("additionalAmount", homeCode) : null;
-    if (tripAmount) {
-      return {
-        p_amount_minor: tripAmount,
-        p_currency: trip.base_currency,
-        ...(homeAmount
-          ? { p_home_amount_minor: homeAmount, p_home_currency: homeCode }
-          : {}),
-      };
-    }
-    if (homeAmount && homeCode) {
+    if (homeAmount) {
       return {
         p_amount_minor: homeAmount,
         p_currency: homeCode,
-        p_home_only: true,
+        ...(tripAmount
+          ? {
+              p_home_amount_minor: tripAmount,
+              p_home_currency: trip.base_currency,
+            }
+          : { p_home_only: true }),
       };
     }
+    if (tripAmount)
+      return { p_amount_minor: tripAmount, p_currency: trip.base_currency };
     throw new Error(
       tr("Enter at least one amount.", "กรอกจำนวนเงินอย่างน้อยหนึ่งสกุล"),
     );
@@ -387,19 +393,19 @@ export function TripActivity({
     );
   }
 
-  function expenseHomeCode(expense: Expense) {
-    return expense.currency !== trip.base_currency
-      ? expense.currency
-      : (expense.home_currency ?? home);
+  function correctionHomeField(expense: Expense) {
+    const { additional } = enteredExpenseAmounts(expense, trip.base_currency);
+    return additionalCurrencyFields(
+      additional?.currency ?? home,
+      additional?.amountMinor,
+    );
   }
 
-  function correctionHomeField(expense: Expense) {
-    const currency = expenseHomeCode(expense);
-    const amount =
-      expense.currency === trip.base_currency
-        ? expense.home_amount_minor
-        : expense.amount_minor;
-    return additionalCurrencyFields(currency, amount);
+  function correctionPrimaryAmount(expense: Expense) {
+    const { primary } = enteredExpenseAmounts(expense, trip.base_currency);
+    return primary
+      ? minorToMajorInput(primary.amountMinor, primary.currency, locale)
+      : undefined;
   }
 
   const queryClient = useQueryClient();
@@ -2066,8 +2072,8 @@ export function TripActivity({
               {additionalCurrencyFields(home)}
               <p class="expense-meta">
                 {tr(
-                  "Enter at least one amount. If you enter both, the split uses the trip amount.",
-                  "กรอกจำนวนเงินอย่างน้อยหนึ่งสกุล หากกรอกทั้งสองจำนวน ระบบจะหารจากยอดในสกุลเงินทริป",
+                  "Enter at least one amount. If you enter an additional amount, the split uses that amount.",
+                  "กรอกจำนวนเงินอย่างน้อยหนึ่งสกุล หากกรอกจำนวนเงินเพิ่มเติม ระบบจะใช้ยอดนั้นในการหาร",
                 )}
               </p>
               <label>
@@ -2505,15 +2511,7 @@ export function TripActivity({
                             trip.base_currency,
                             thai ? "th-TH" : "en",
                           )}
-                          defaultValue={
-                            e.currency === trip.base_currency
-                              ? minorToMajorInput(
-                                  e.amount_minor,
-                                  trip.base_currency,
-                                  thai ? "th-TH" : "en",
-                                )
-                              : undefined
-                          }
+                          defaultValue={correctionPrimaryAmount(e)}
                         />
                       </label>
                       {correctionHomeField(e)}
