@@ -1,3 +1,4 @@
+import { ExpenseDialog } from "../expenses/ExpenseDialog";
 import {
   ExpenseCurrencySettings,
   ExpenseExport,
@@ -26,7 +27,7 @@ import { OverflowMenu } from "../../shared/ui/OverflowMenu";
 import { TransportSelect } from "../plan/TransportSelect";
 import { ActionIcon } from "../../shared/ActionIcon";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { ComponentChildren } from "preact";
+import { Fragment, type ComponentChildren } from "preact";
 import { useQuery, useQueryClient } from "@tanstack/preact-query";
 import { supabase } from "../../shared/supabase/client";
 import {
@@ -260,6 +261,7 @@ export function TripActivity({
   tripSettings,
   expenseGroups,
   expenseGroup = false,
+  groupControls,
 }: {
   trip: Trip;
   members: Member[];
@@ -269,6 +271,7 @@ export function TripActivity({
   tripSettings?: ComponentChildren;
   expenseGroups?: Trip[];
   expenseGroup?: boolean;
+  groupControls?: ComponentChildren;
 }) {
   const tr = (en: string, th: string) => (thai ? th : en);
   const destinationTimezone = trip.timezone;
@@ -362,6 +365,32 @@ export function TripActivity({
     );
   }
 
+  const [preview, setPreview] = useState<ExpenseAmounts | null>(null);
+  function updateRate(form: HTMLFormElement) {
+    try {
+      const amounts = readExpenseAmounts(new FormData(form));
+      if ("p_home_amount_minor" in amounts && amounts.p_home_amount_minor) {
+        setPreview({
+          amount_minor: amounts.p_amount_minor,
+          currency: amounts.p_currency,
+          home_amount_minor: amounts.p_home_amount_minor,
+          home_currency: trip.base_currency,
+        });
+        return;
+      }
+    } catch {
+      // Incomplete amounts are validated on submit.
+    }
+    setPreview(null);
+  }
+  function previewOnInput(event: Event) {
+    const field = event.target as HTMLInputElement;
+    if (
+      ["amount", "additionalCurrency", "additionalAmount"].includes(field.name)
+    )
+      updateRate(event.currentTarget as HTMLFormElement);
+  }
+
   function additionalCurrencyFields(
     currency: string | null,
     amount?: string | number | null,
@@ -395,6 +424,7 @@ export function TripActivity({
             }
           />
         </label>
+        {preview && expenseRateLabel(preview)}
       </>
     );
   }
@@ -578,8 +608,7 @@ export function TripActivity({
       await queryClient.invalidateQueries();
       if (typeof data === "string") setSelectedGroupId(data);
       form.reset();
-      const details = form.closest("details");
-      if (details) details.open = false;
+      setPanel(null);
     } catch (error) {
       setNotice(
         error instanceof Error
@@ -605,9 +634,7 @@ export function TripActivity({
   const settlementAttempts = useRef(new Map<string, string>());
   const [expenseToCorrect, setExpenseToCorrect] = useState<string | null>(null);
   const correctionForm = useRef<HTMLFormElement>(null);
-  useEffect(() => {
-    if (expenseToCorrect) revealEditor(correctionForm.current);
-  }, [expenseToCorrect]);
+
   const approved = members.filter(
     (m) => m.trip_id === trip.id && m.status === "approved",
   );
@@ -660,13 +687,21 @@ export function TripActivity({
     if (button.left < left) row.scrollLeft += button.left - left;
     else if (button.right > right) row.scrollLeft += button.right - right;
   }, [tab, senior]);
-  const revealExpenseOnOpen = useRef(false);
-  const expenseDateEdited = useRef(false);
+  const [panel, setPanel] = useState<
+    "group" | "entry" | "balances" | "options" | null
+  >(null);
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [showSettlements, setShowSettlements] = useState(false);
+  const closeLabel = tr("Close", "ปิด");
+  const dismissPanel = () => setPanel(null);
   useEffect(() => {
-    if (expenseDraft.restored) {
-      expenseDateEdited.current = true;
-    }
-  }, [expenseDraft.restored]);
+    const form = correctionForm.current ?? expenseDraft.form.current;
+    if (form) updateRate(form);
+    else setPreview(null);
+  }, [panel, expenseToCorrect, expenseDraft.restored, tab]);
+  useEffect(() => {
+    if (expenseDraft.restored && trip.status === "active") setPanel("entry");
+  }, [expenseDraft.restored, trip.status]);
   const stopEditor = useRef<HTMLDetailsElement>(null);
   const [stopEditorOpen, setStopEditorOpen] = useState(false);
   const [notice, setNotice] = useState("");
@@ -879,9 +914,9 @@ export function TripActivity({
     },
   });
   const items = itineraryQuery.data ?? [];
-  const expenses = (expensesQuery.data ?? []).filter(
-    (expense) => !expense.deleted_at,
-  );
+  const expenses = (expensesQuery.data ?? [])
+    .filter((expense) => !expense.deleted_at)
+    .sort((a, b) => (b.expense_date ?? "").localeCompare(a.expense_date ?? ""));
   const receiptCleanupsQuery = useQuery({
     queryKey: ["deleted-expense-receipts", uid, trip.id],
     enabled: organizer,
@@ -939,15 +974,21 @@ export function TripActivity({
       )
       .map((suggestion) => ({ ...suggestion, currency })),
   );
-  function balanceLabel(memberId: string) {
+  function balanceLabel(memberId: string, personal = false) {
     const labels = currencyBalances.flatMap(({ currency, balances }) => {
       const value = balances.get(memberId) ?? 0n;
       if (value === 0n) return [];
       const amount = formatMinor(value < 0n ? -value : value, currency, locale);
       return [
         value < 0n
-          ? tr(`Owes ${amount}`, `ต้องจ่าย ${amount}`)
-          : tr(`Is owed ${amount}`, `จะได้รับคืน ${amount}`),
+          ? tr(
+              personal ? `You owe ${amount}` : `Owes ${amount}`,
+              `ต้องจ่าย ${amount}`,
+            )
+          : tr(
+              personal ? `You are owed ${amount}` : `Is owed ${amount}`,
+              `จะได้รับคืน ${amount}`,
+            ),
       ];
     });
     return labels.length ? labels.join(" · ") : tr("Settled up", "ชำระครบแล้ว");
@@ -1340,7 +1381,7 @@ export function TripActivity({
 
       dateInput.value = todayDate;
       timeInput.disabled = false;
-      expenseDateEdited.current = false;
+      setPanel(null);
       if (navigator.onLine) window.dispatchEvent(new Event("travelmate-sync"));
     } catch (e) {
       setNotice(errText(e));
@@ -1505,15 +1546,103 @@ export function TripActivity({
         .sort()[0];
   const upcoming = today.next;
   const current = today.current;
+  const ledgerControls =
+    groupControls ??
+    (tab === "expenses" && expenseGroups && (
+      <>
+        {expenseGroups.length ? (
+          <select
+            aria-label={tr("Expense group", "กลุ่มค่าใช้จ่าย")}
+            value={selectedGroup?.id ?? ""}
+            onChange={(event) => setSelectedGroupId(event.currentTarget.value)}
+          >
+            <option value="">{tr("Whole trip", "ทั้งทริป")}</option>
+            {expenseGroups.map((group) => (
+              <option key={group.id} value={group.id}>
+                🔒 {group.title}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <strong class="ledger-scope">{tr("Whole trip", "ทั้งทริป")}</strong>
+        )}
+        {trip.status === "active" &&
+          me &&
+          approved.some((member) => member.user_id && member.id !== me.id) && (
+            <>
+              <Button
+                type="button"
+                size="small"
+                appearance="secondary"
+                prefix={<ActionIcon kind="add" />}
+                aria-label={tr("Create expense group", "สร้างกลุ่มค่าใช้จ่าย")}
+                onClick={() => {
+                  setNotice("");
+                  setPanel("group");
+                }}
+              >
+                {tr("Group", "กลุ่ม")}
+              </Button>
+              {panel === "group" && (
+                <ExpenseDialog
+                  title={tr("Create expense group", "สร้างกลุ่มค่าใช้จ่าย")}
+                  closeLabel={closeLabel}
+                  onDismiss={dismissPanel}
+                  busy={creatingGroup}
+                  notice={notice}
+                >
+                  <form
+                    class="editor-panel expense-editor"
+                    onSubmit={(event) => void createExpenseGroup(event)}
+                  >
+                    <label>
+                      {tr("Group name", "ชื่อกลุ่ม")}
+                      <input name="groupName" required maxLength={120} />
+                    </label>
+                    <fieldset>
+                      <legend>{tr("Group members", "สมาชิกกลุ่ม")}</legend>
+                      <p class="expense-meta">
+                        {tr(
+                          "Only group members can see its expenses. You’re included automatically.",
+                          "เฉพาะสมาชิกกลุ่มที่เห็นค่าใช้จ่าย คุณจะอยู่ในกลุ่มโดยอัตโนมัติ",
+                        )}
+                      </p>
+                      {approved
+                        .filter(
+                          (member) => member.user_id && member.id !== me.id,
+                        )
+                        .map((member) => (
+                          <label class="check-option" key={member.id}>
+                            <input
+                              name="groupMember"
+                              type="checkbox"
+                              value={member.id}
+                            />
+                            {member.display_name}
+                          </label>
+                        ))}
+                    </fieldset>
+                    <Button size="small" disabled={creatingGroup || offline}>
+                      {tr("Create group", "สร้างกลุ่ม")}
+                    </Button>
+                  </form>
+                </ExpenseDialog>
+              )}
+            </>
+          )}
+      </>
+    ));
   const heroStop = chosenStopId ? (current ?? upcoming) : upcoming;
   return (
     <section
       class={
-        senior
-          ? "activity senior"
-          : tab === "plan"
-            ? "activity activity-plan"
-            : "activity"
+        expenseGroup
+          ? "activity expense-group-activity"
+          : senior
+            ? "activity senior"
+            : tab === "plan"
+              ? "activity activity-plan"
+              : "activity"
       }
     >
       {!expenseGroup && (
@@ -1541,7 +1670,7 @@ export function TripActivity({
           )}
         </p>
       )}
-      {notice && (
+      {notice && (tab !== "expenses" || (!panel && !expenseToCorrect)) && (
         <p role="status" class="notice">
           {notice}
         </p>
@@ -1726,72 +1855,6 @@ export function TripActivity({
         />
       )}
       {tab === "trip" && !senior && tripSettings}
-      {tab === "expenses" && !expenseGroup && expenseGroups && (
-        <>
-          {expenseGroups.length > 0 && (
-            <label>
-              {tr("Expense group", "กลุ่มค่าใช้จ่าย")}
-              <select
-                value={selectedGroup?.id ?? ""}
-                onChange={(event) =>
-                  setSelectedGroupId(event.currentTarget.value)
-                }
-              >
-                <option value="">{tr("Whole trip", "ทั้งทริป")}</option>
-                {expenseGroups.map((group) => (
-                  <option key={group.id} value={group.id}>
-                    {group.title}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {trip.status === "active" &&
-            me &&
-            approved.some(
-              (member) => member.user_id && member.id !== me.id,
-            ) && (
-              <details class="expense-reporting">
-                <summary>
-                  {tr("Create expense group", "สร้างกลุ่มค่าใช้จ่าย")}
-                </summary>
-                <form
-                  class="editor-panel expense-editor"
-                  onSubmit={(event) => void createExpenseGroup(event)}
-                >
-                  <label>
-                    {tr("Group name", "ชื่อกลุ่ม")}
-                    <input name="groupName" required maxLength={120} />
-                  </label>
-                  <fieldset>
-                    <legend>{tr("Group members", "สมาชิกกลุ่ม")}</legend>
-                    <p class="expense-meta">
-                      {tr(
-                        "Only group members can see its expenses. You’re included automatically.",
-                        "เฉพาะสมาชิกกลุ่มที่เห็นค่าใช้จ่าย คุณจะอยู่ในกลุ่มโดยอัตโนมัติ",
-                      )}
-                    </p>
-                    {approved
-                      .filter((member) => member.user_id && member.id !== me.id)
-                      .map((member) => (
-                        <label class="check-option" key={member.id}>
-                          <input
-                            name="groupMember"
-                            type="checkbox"
-                            value={member.id}
-                          />
-                          {member.display_name}
-                        </label>
-                      ))}
-                  </fieldset>
-                  <Button size="small" disabled={creatingGroup || offline}>
-                    {tr("Create group", "สร้างกลุ่ม")}
-                  </Button>
-                </form>
-              </details>
-            )}
-        </>
-      )}
       {tab === "preparation" && !senior ? (
         <Preparation
           key={JSON.stringify([uid, trip.id])}
@@ -2265,206 +2328,93 @@ export function TripActivity({
           thai={thai}
           refreshStatus={null}
           expenseGroup
+          groupControls={ledgerControls}
         />
       ) : tab === "expenses" ? (
         <div class="expenses-workspace">
-          <details
-            class="expense-entry"
-            open={expenseDraft.restored || undefined}
-            onToggle={(event) => {
-              if (event.currentTarget.open && !expenseDateEdited.current) {
-                const dateInput =
-                  event.currentTarget.querySelector<HTMLInputElement>(
-                    "input[name='expenseDate']",
-                  );
-                if (dateInput) {
-                  dateInput.defaultValue = tripDateAt(
-                    new Date(),
-                    destinationTimezone,
-                  );
-                  dateInput.value = dateInput.defaultValue;
-                }
-              }
-              if (revealExpenseOnOpen.current) revealOpenEditor(event);
-              revealExpenseOnOpen.current = false;
-            }}
-          >
-            <summary
-              class="app-button app-button--primary app-button--square button-size-small"
-              onClick={(event) => {
-                revealExpenseOnOpen.current =
-                  !event.currentTarget.closest("details")?.open;
-              }}
+          <div class="ledger-toolbar">
+            {ledgerControls}
+            <IconButton
+              size="small"
+              appearance="tertiary"
+              aria-label={tr("Expense options", "ตัวเลือกค่าใช้จ่าย")}
+              onClick={() => setPanel("options")}
             >
-              <ActionIcon kind="add" />
-              <span>{tr("Add expense", "เพิ่มค่าใช้จ่าย")}</span>
-            </summary>
-            <form
-              ref={expenseDraft.form}
-              class="editor-panel expense-editor"
-              tabIndex={-1}
-              onSubmit={saveExpense}
-              onInput={() => {
-                void expenseDraft.persist();
-              }}
-              onChange={() => {
-                void expenseDraft.persist();
-              }}
+              <ActionIcon kind="ellipsis" />
+            </IconButton>
+          </div>
+          {panel === "options" && (
+            <ExpenseDialog
+              title={tr("Expense options", "ตัวเลือกค่าใช้จ่าย")}
+              closeLabel={closeLabel}
+              onDismiss={dismissPanel}
             >
-              <label>
-                {tr("What was it for?", "รายละเอียดค่าใช้จ่าย")}
-                <input name="description" required maxLength={240} />
-              </label>
-              <label>
-                {tr(
-                  `Amount (${trip.base_currency})`,
-                  `จำนวนเงิน (${trip.base_currency})`,
-                )}
-                <input
-                  name="amount"
-                  type="number"
-                  min={currencyIncrement(
-                    trip.base_currency,
-                    thai ? "th-TH" : "en",
-                  )}
-                  step={currencyIncrement(
-                    trip.base_currency,
-                    thai ? "th-TH" : "en",
-                  )}
-                  inputMode="decimal"
-                />
-              </label>
-              {additionalCurrencyFields(home)}
-              <p class="expense-meta">
-                {tr(
-                  "Enter at least one amount. If you enter an additional amount, the split uses that amount.",
-                  "กรอกจำนวนเงินอย่างน้อยหนึ่งสกุล หากกรอกจำนวนเงินเพิ่มเติม ระบบจะใช้ยอดนั้นในการหาร",
-                )}
-              </p>
-              <label>
-                {tr("Paid by", "ผู้จ่าย")}
-                <select name="payer" required>
-                  {approved.map((m) => (
-                    <option value={m.id} selected={m.id === me?.id}>
-                      {m.display_name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {splitFields()}
-              <details class="expense-extra">
-                <summary>
-                  {tr("How the split is rounded", "ระบบปัดเศษส่วนแบ่งอย่างไร")}
-                </summary>
-                <p>
-                  {tr(
-                    "If the amount does not split evenly, the first selected traveler covers the remainder.",
-                    "หากหารไม่ลงตัว ระบบจะบวกเศษให้ผู้เดินทางคนแรกที่เลือก",
-                  )}
-                </p>
-              </details>
-              <div class="expense-date-fields">
-                <label>
-                  {tr("Date (optional)", "วันที่ (ไม่บังคับ)")}
-                  <input
-                    name="expenseDate"
-                    type="date"
-                    defaultValue={tripDateAt(new Date(), destinationTimezone)}
-                    onInput={(event) => {
-                      expenseDateEdited.current = true;
-                      const time = event.currentTarget.form?.elements.namedItem(
-                        "expenseTime",
-                      ) as HTMLInputElement | null;
-                      if (time) {
-                        time.disabled = !event.currentTarget.value;
-                        if (!event.currentTarget.value) time.value = "";
-                      }
-                    }}
-                  />
-                </label>
-                <label>
-                  {tr(
-                    "Time (optional, requires date)",
-                    "เวลา (ไม่บังคับ ต้องเลือกวันที่ก่อน)",
-                  )}
-                  <input name="expenseTime" type="time" />
-                </label>
-              </div>
-              {expenseDraft.error && <p role="alert">{expenseDraft.error}</p>}
-              <ReceiptDraftPicker
-                photo={expensePhoto}
-                onChange={expenseDraft.changePhoto}
-                beforePick={() => expenseDraft.persist()}
-                onBusyChange={setCompressingExpensePhoto}
-                thai={thai}
-                disabled={
-                  !expenseDraft.ready ||
-                  savingExpense ||
-                  trip.status !== "active"
-                }
-              />
-              <Button
-                size="small"
-                disabled={
-                  !expenseDraft.ready ||
-                  savingExpense ||
-                  compressingExpensePhoto ||
-                  trip.status !== "active"
-                }
-              >
-                {tr("Save expense", "บันทึกค่าใช้จ่าย")}
-              </Button>
-            </form>
-          </details>
-          <ExpenseCurrencySettings
-            key={`${homeKey}:${trip.base_currency}`}
-            primary={trip.base_currency}
-            home={home}
-            tr={tr}
-            onSave={(value) => {
-              if (value) {
-                localStorage.setItem(
-                  homeKey,
-                  JSON.stringify({
-                    currency: value,
+              <ExpenseCurrencySettings
+                key={`${homeKey}:${trip.base_currency}`}
+                primary={trip.base_currency}
+                home={home}
+                tr={tr}
+                onSave={(value) => {
+                  if (value) {
+                    localStorage.setItem(
+                      homeKey,
+                      JSON.stringify({
+                        currency: value,
+                        primary: trip.base_currency,
+                      }),
+                    );
+                  } else localStorage.removeItem(homeKey);
+                  setHomeOverride({
+                    key: homeKey,
                     primary: trip.base_currency,
-                  }),
-                );
-              } else localStorage.removeItem(homeKey);
-              setHomeOverride({
-                key: homeKey,
-                primary: trip.base_currency,
-                value,
-              });
-            }}
-          />
-          {me && (
-            <ExpenseExport
-              key={homeKey}
-              trip={trip}
-              expenses={expensesQuery.data}
-              members={tripMembers}
-              tr={tr}
-              thai={thai}
-            />
+                    value,
+                  });
+                }}
+              />
+              {me && (
+                <ExpenseExport
+                  key={homeKey}
+                  trip={trip}
+                  expenses={expensesQuery.data}
+                  members={tripMembers}
+                  tr={tr}
+                  thai={thai}
+                />
+              )}
+            </ExpenseDialog>
           )}
           {me && (
             <section class="expense-personal">
-              <h3>{tr("Your balance", "ยอดของคุณ")}</h3>
-              {balancesAvailable ? (
-                <p>{balanceLabel(me.id)}</p>
-              ) : (
-                <p role="status" class="expense-meta">
-                  {expensesQuery.isError || settlementsQuery.isError
-                    ? tr("Balance unavailable", "ยังดูยอดไม่ได้")
-                    : tr("Loading balance…", "กำลังโหลดยอด…")}
-                </p>
+              <div>
+                <h3 class="expense-meta">{tr("Your balance", "ยอดของคุณ")}</h3>
+                {balancesAvailable ? (
+                  <strong>{balanceLabel(me.id, true)}</strong>
+                ) : (
+                  <p role="status" class="expense-meta">
+                    {expensesQuery.isError || settlementsQuery.isError
+                      ? tr("Balance unavailable", "ยังดูยอดไม่ได้")
+                      : tr("Loading balance…", "กำลังโหลดยอด…")}
+                  </p>
+                )}
+              </div>
+              {balancesAvailable && (
+                <Button
+                  type="button"
+                  size="small"
+                  appearance="tertiary"
+                  onClick={() => setPanel("balances")}
+                >
+                  {tr("View balances", "ดูยอดแต่ละคน")}
+                </Button>
               )}
             </section>
           )}
-          {balancesAvailable && (
-            <details class="expense-extra">
-              <summary>{tr("Group balances", "ยอดของแต่ละคน")}</summary>
+          {panel === "balances" && balancesAvailable && (
+            <ExpenseDialog
+              title={tr("Group balances", "ยอดของแต่ละคน")}
+              closeLabel={closeLabel}
+              onDismiss={dismissPanel}
+            >
               <ul class="expense-balances">
                 {tripMembers.map((member) => (
                   <li key={member.id}>
@@ -2478,11 +2428,42 @@ export function TripActivity({
                   </li>
                 ))}
               </ul>
-            </details>
+            </ExpenseDialog>
           )}
-          {(settlements.length > 0 || pendingSettlements.length > 0) && (
+          <div
+            class="ledger-tabs"
+            role="group"
+            aria-label={tr("Ledger view", "มุมมองบัญชี")}
+          >
+            <Button
+              size="small"
+              appearance="tertiary"
+              aria-pressed={!showSettlements}
+              onClick={() => setShowSettlements(false)}
+            >
+              {tr("Expenses", "ค่าใช้จ่าย")}
+            </Button>
+            <Button
+              size="small"
+              appearance="tertiary"
+              aria-pressed={showSettlements}
+              onClick={() => setShowSettlements(true)}
+            >
+              {tr("Settlements", "การโอนเงิน")}
+              {pendingSettlements.length
+                ? " (" + pendingSettlements.length + ")"
+                : ""}
+            </Button>
+          </div>
+          {showSettlements ? (
             <>
-              <h3>{tr("Settlements", "การโอนเงินระหว่างสมาชิก")}</h3>
+              {!settlements.length && !pendingSettlements.length && (
+                <p role="status">
+                  {balancesAvailable
+                    ? tr("No transfers needed.", "ไม่มีรายการที่ต้องโอน")
+                    : tr("Balances unavailable", "ยังดูยอดไม่ได้")}
+                </p>
+              )}
               {settlements.length > 0 && (
                 <p class="expense-meta">
                   {tr(
@@ -2566,239 +2547,111 @@ export function TripActivity({
                 ))}
               </ul>
             </>
-          )}
-          <h3>{tr("Recent expenses", "ค่าใช้จ่ายล่าสุด")}</h3>
-          {organizer && receiptCleanupsQuery.isError && (
-            <p role="alert">
-              {tr(
-                "Could not check receipt cleanup. Refresh when connected.",
-                "ตรวจสอบรูปใบเสร็จที่รอลบไม่ได้ โปรดรีเฟรชเมื่อเชื่อมต่อ",
-              )}
-            </p>
-          )}
-          {organizer &&
-            receiptCleanupsQuery.data?.map((cleanup) => (
-              <div class="pending" key={cleanup.id}>
-                <p>
-                  {tr("Receipt cleanup pending", "รูปใบเสร็จที่ยังลบไม่สำเร็จ")}
-                  : {cleanup.description}
-                </p>
-                <Button
-                  type="button"
-                  disabled={expenseActionBusy || !navigator.onLine}
-                  onClick={() =>
-                    void retryExpenseReceiptCleanup(cleanup.expense_id)
-                  }
-                >
-                  {tr("Retry receipt cleanup", "ลองลบรูปใบเสร็จอีกครั้ง")}
-                </Button>
-              </div>
-            ))}
-          {expenseRevisionsQuery.isError && (
-            <p role="status">
-              {tr(
-                "Correction history could not be refreshed.",
-                "โหลดประวัติการแก้ไขไม่สำเร็จ",
-              )}
-            </p>
-          )}
-          {expenses.length ? (
-            expenses.map((e) => (
-              <article
-                class="stop expense-record"
-                id={`expense-${e.id}`}
-                key={e.id}
-              >
-                <div class="expense-record-heading">
-                  <h4>{e.description}</h4>
-                  <strong>{expenseAmountLabel(e)}</strong>
-                  {organizer && !senior && trip.status === "active" && (
-                    <OverflowMenu
-                      label={tr(
-                        `Options for ${e.description}`,
-                        `ตัวเลือกสำหรับ ${e.description}`,
-                      )}
-                      items={[
-                        {
-                          label: tr("Correct expense", "แก้ไขค่าใช้จ่าย"),
-                          onSelect: () => setExpenseToCorrect(e.id),
-                        },
-                        {
-                          label: tr("Delete expense", "ลบค่าใช้จ่าย"),
-                          danger: true,
-                          onSelect: () => {
-                            if (!expenseActionBusy) void deleteExpense(e);
-                          },
-                        },
-                      ]}
-                    />
-                  )}
-                </div>
-                <p class="expense-meta">
-                  {tr("Paid by", "ผู้จ่าย")}:{" "}
-                  {tripMembers.find((m) => m.id === e.paid_by_member_id)
-                    ?.display_name ?? tr("Unknown", "ไม่ทราบ")}
-                  {e.expense_date && (
-                    <>
-                      {" · "}
-                      <time dateTime={e.expense_date}>
-                        {formatDateLabel(e.expense_date, thai ? "th-TH" : "en")}
-                      </time>
-                    </>
-                  )}
-                  {e.expense_time && (
-                    <>
-                      {" · "}
-                      {e.expense_time.slice(0, 5)}
-                    </>
-                  )}
-                </p>
-                {expenseRateLabel(e)}
-                {!!e.shares?.length && (
-                  <details class="expense-extra">
-                    <summary>
-                      {tr("Split details", "รายละเอียดการหาร")} (
-                      {e.shares.length})
-                    </summary>
-                    <ul class="expense-balances">
-                      {e.shares.map((share) => (
-                        <li key={share.trip_member_id}>
-                          <span>
-                            {tripMembers.find(
-                              (m) => m.id === share.trip_member_id,
-                            )?.display_name ?? tr("Unknown", "ไม่ทราบ")}
-                          </span>
-                          <span>
-                            {formatMinor(share.owed_minor, e.currency, locale)}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
+          ) : (
+            <>
+              <div class="ledger-toolbar">
+                <h3>{tr("Recent expenses", "ค่าใช้จ่ายล่าสุด")}</h3>
+                {trip.status === "active" && (
+                  <Button
+                    type="button"
+                    class="expense-add"
+                    size="small"
+                    prefix={<ActionIcon kind="add" />}
+                    onClick={() => {
+                      setNotice("");
+                      setPanel("entry");
+                    }}
+                  >
+                    {tr("Add expense", "เพิ่มค่าใช้จ่าย")}
+                  </Button>
                 )}
-                {expenseRevisionsQuery.data?.filter(
-                  (revision) => revision.expense_id === e.id,
-                ).length ? (
-                  <details class="expense-history">
-                    <summary>
-                      {tr("Correction history", "ประวัติการแก้ไข")}
-                    </summary>
-                    {expenseRevisionsQuery.data
-                      .filter((revision) => revision.expense_id === e.id)
-                      .map((revision) => {
-                        const previous = revision.previous_values.expense;
-                        const corrected = revision.result_values?.expense ?? e;
-                        return (
-                          <p key={revision.id}>
-                            {new Date(revision.changed_at).toLocaleString(
-                              thai ? "th-TH" : "en",
-                              {
-                                dateStyle: "medium",
-                                timeStyle: "short",
-                                timeZone: destinationTimezone,
-                              },
-                            )}
-                            {previous && (
-                              <>
-                                <br />
-                                {tr("Amount", "จำนวนเงิน")}:{" "}
-                                {expenseAmountLabel(previous)} →{" "}
-                                {expenseAmountLabel(corrected)}
-                                {previous.description !==
-                                corrected.description ? (
-                                  <>
-                                    <br />
-                                    {tr("Description", "รายละเอียด")}:{" "}
-                                    {previous.description} →{" "}
-                                    {corrected.description}
-                                  </>
-                                ) : null}
-                              </>
-                            )}
-                          </p>
-                        );
-                      })}
-                  </details>
-                ) : null}
-                <ReceiptAttachment
-                  expenseId={e.id}
-                  tripId={trip.id}
-                  uid={uid}
-                  organizer={organizer}
-                  thai={thai}
-                  active={trip.status === "active"}
-                />
-                {organizer &&
-                  !senior &&
-                  trip.status === "active" &&
-                  expenseToCorrect === e.id && (
-                    <form
-                      ref={correctionForm}
-                      class="editor-panel expense-editor expense-correction"
-                      tabIndex={-1}
-                      aria-label={tr("Correct expense", "แก้ไขค่าใช้จ่าย")}
-                      onSubmit={(event) => void correctExpense(event, e)}
-                    >
-                      <label>
-                        {tr("Description", "รายละเอียด")}
-                        <input
-                          name="description"
-                          required
-                          maxLength={240}
-                          defaultValue={e.description}
-                        />
-                      </label>
-                      <label>
-                        {tr(
-                          `Amount (${trip.base_currency})`,
-                          `จำนวนเงิน (${trip.base_currency})`,
+              </div>
+              {panel === "entry" && (
+                <ExpenseDialog
+                  title={tr("Add expense", "เพิ่มค่าใช้จ่าย")}
+                  closeLabel={closeLabel}
+                  onDismiss={dismissPanel}
+                  notice={notice}
+                  busy={savingExpense || compressingExpensePhoto}
+                >
+                  <form
+                    ref={expenseDraft.form}
+                    class="editor-panel expense-editor expense-entry"
+                    tabIndex={-1}
+                    onSubmit={saveExpense}
+                    onInput={(event) => {
+                      void expenseDraft.persist();
+                      previewOnInput(event);
+                    }}
+                    onChange={() => {
+                      void expenseDraft.persist();
+                    }}
+                  >
+                    <label>
+                      {tr("What was it for?", "รายละเอียดค่าใช้จ่าย")}
+                      <input name="description" required maxLength={240} />
+                    </label>
+                    <label>
+                      {tr(
+                        `Amount (${trip.base_currency})`,
+                        `จำนวนเงิน (${trip.base_currency})`,
+                      )}
+                      <input
+                        name="amount"
+                        type="number"
+                        min={currencyIncrement(
+                          trip.base_currency,
+                          thai ? "th-TH" : "en",
                         )}
-                        <input
-                          name="amount"
-                          type="number"
-                          min={currencyIncrement(
-                            trip.base_currency,
-                            thai ? "th-TH" : "en",
-                          )}
-                          step={currencyIncrement(
-                            trip.base_currency,
-                            thai ? "th-TH" : "en",
-                          )}
-                          defaultValue={correctionPrimaryAmount(e)}
-                        />
-                      </label>
-                      {correctionHomeField(e)}
-                      <label>
-                        {tr("Paid by", "ผู้จ่าย")}
-                        <select name="payer" required>
-                          {!approved.some(
-                            (m) => m.id === e.paid_by_member_id,
-                          ) && (
-                            <option value="" selected disabled>
-                              {tr(
-                                "Select an eligible payer",
-                                "เลือกผู้จ่ายที่ยังอยู่ในทริป",
-                              )}
-                            </option>
-                          )}
-                          {approved.map((m) => (
-                            <option
-                              key={m.id}
-                              value={m.id}
-                              selected={m.id === e.paid_by_member_id}
-                            >
-                              {m.display_name}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      {splitFields(e)}
+                        step={currencyIncrement(
+                          trip.base_currency,
+                          thai ? "th-TH" : "en",
+                        )}
+                        inputMode="decimal"
+                      />
+                    </label>
+                    {additionalCurrencyFields(home)}
+                    <p class="expense-meta">
+                      {tr(
+                        "Enter at least one amount. If you enter an additional amount, the split uses that amount.",
+                        "กรอกจำนวนเงินอย่างน้อยหนึ่งสกุล หากกรอกจำนวนเงินเพิ่มเติม ระบบจะใช้ยอดนั้นในการหาร",
+                      )}
+                    </p>
+                    <label>
+                      {tr("Paid by", "ผู้จ่าย")}
+                      <select name="payer" required>
+                        {approved.map((m) => (
+                          <option value={m.id} selected={m.id === me?.id}>
+                            {m.display_name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {splitFields()}
+                    <details class="expense-extra">
+                      <summary>
+                        {tr(
+                          "How the split is rounded",
+                          "ระบบปัดเศษส่วนแบ่งอย่างไร",
+                        )}
+                      </summary>
+                      <p>
+                        {tr(
+                          "If the amount does not split evenly, the first selected traveler covers the remainder.",
+                          "หากหารไม่ลงตัว ระบบจะบวกเศษให้ผู้เดินทางคนแรกที่เลือก",
+                        )}
+                      </p>
+                    </details>
+                    <div class="expense-date-fields">
                       <label>
                         {tr("Date (optional)", "วันที่ (ไม่บังคับ)")}
                         <input
                           name="expenseDate"
                           type="date"
-                          defaultValue={e.expense_date ?? ""}
+                          defaultValue={tripDateAt(
+                            new Date(),
+                            destinationTimezone,
+                          )}
                           onInput={(event) => {
                             const time =
                               event.currentTarget.form?.elements.namedItem(
@@ -2812,42 +2665,401 @@ export function TripActivity({
                         />
                       </label>
                       <label>
-                        {tr("Time (optional)", "เวลา (ไม่บังคับ)")}
-                        <input
-                          name="expenseTime"
-                          type="time"
-                          defaultValue={e.expense_time?.slice(0, 5) ?? ""}
-                          disabled={!e.expense_date}
-                        />
+                        {tr(
+                          "Time (optional, requires date)",
+                          "เวลา (ไม่บังคับ ต้องเลือกวันที่ก่อน)",
+                        )}
+                        <input name="expenseTime" type="time" />
                       </label>
-                      <div class="expense-editor-actions">
-                        <Button size="small">
-                          {tr("Save correction", "บันทึกการแก้ไข")}
-                        </Button>
-                        <Button
-                          type="button"
-                          size="small"
-                          appearance="secondary"
-                          onClick={() => closeExpenseCorrection(e.id)}
-                        >
-                          {tr("Cancel", "ยกเลิก")}
-                        </Button>
-                      </div>
-                    </form>
+                    </div>
+                    {expenseDraft.error && (
+                      <p role="alert">{expenseDraft.error}</p>
+                    )}
+                    <ReceiptDraftPicker
+                      photo={expensePhoto}
+                      onChange={expenseDraft.changePhoto}
+                      beforePick={() => expenseDraft.persist()}
+                      onBusyChange={setCompressingExpensePhoto}
+                      thai={thai}
+                      disabled={
+                        !expenseDraft.ready ||
+                        savingExpense ||
+                        trip.status !== "active"
+                      }
+                    />
+                    <Button
+                      size="small"
+                      disabled={
+                        !expenseDraft.ready ||
+                        savingExpense ||
+                        compressingExpensePhoto ||
+                        trip.status !== "active"
+                      }
+                    >
+                      {tr("Save expense", "บันทึกค่าใช้จ่าย")}
+                    </Button>
+                  </form>
+                </ExpenseDialog>
+              )}
+              {organizer && receiptCleanupsQuery.isError && (
+                <p role="alert">
+                  {tr(
+                    "Could not check receipt cleanup. Refresh when connected.",
+                    "ตรวจสอบรูปใบเสร็จที่รอลบไม่ได้ โปรดรีเฟรชเมื่อเชื่อมต่อ",
                   )}
-              </article>
-            ))
-          ) : (
-            <p role="status">
-              {expensesQuery.isLoading
-                ? tr("Loading expenses…", "กำลังโหลดค่าใช้จ่าย…")
-                : expensesQuery.isError
-                  ? tr(
-                      "Expenses could not be loaded.",
-                      "โหลดค่าใช้จ่ายไม่สำเร็จ",
-                    )
-                  : tr("No expenses yet.", "ยังไม่มีค่าใช้จ่าย")}
-            </p>
+                </p>
+              )}
+              {organizer &&
+                receiptCleanupsQuery.data?.map((cleanup) => (
+                  <div class="pending" key={cleanup.id}>
+                    <p>
+                      {tr(
+                        "Receipt cleanup pending",
+                        "รูปใบเสร็จที่ยังลบไม่สำเร็จ",
+                      )}
+                      : {cleanup.description}
+                    </p>
+                    <Button
+                      type="button"
+                      disabled={expenseActionBusy || !navigator.onLine}
+                      onClick={() =>
+                        void retryExpenseReceiptCleanup(cleanup.expense_id)
+                      }
+                    >
+                      {tr("Retry receipt cleanup", "ลองลบรูปใบเสร็จอีกครั้ง")}
+                    </Button>
+                  </div>
+                ))}
+              {expenseRevisionsQuery.isError && (
+                <p role="status">
+                  {tr(
+                    "Correction history could not be refreshed.",
+                    "โหลดประวัติการแก้ไขไม่สำเร็จ",
+                  )}
+                </p>
+              )}
+              {expenses.length ? (
+                expenses.map((e, index) => {
+                  const share = e.shares?.find(
+                    (item) => item.trip_member_id === me?.id,
+                  );
+                  return (
+                    <Fragment key={e.id}>
+                      {(!index ||
+                        expenses[index - 1].expense_date !==
+                          e.expense_date) && (
+                        <h4 class="ledger-date">
+                          {e.expense_date ? (
+                            <time dateTime={e.expense_date}>
+                              {formatDateLabel(e.expense_date, locale)}
+                            </time>
+                          ) : (
+                            tr("No date", "ไม่ระบุวันที่")
+                          )}
+                        </h4>
+                      )}
+                      <article
+                        class="stop expense-record"
+                        id={`expense-${e.id}`}
+                        key={e.id}
+                      >
+                        <div class="expense-record-heading">
+                          <h4>
+                            <button
+                              type="button"
+                              class="ledger-open"
+                              aria-haspopup="dialog"
+                              onClick={() => setDetailId(e.id)}
+                            >
+                              {e.description}
+                            </button>
+                          </h4>
+                          <strong>{expenseAmountLabel(e)}</strong>
+                          {organizer && !senior && trip.status === "active" && (
+                            <OverflowMenu
+                              label={tr(
+                                `Options for ${e.description}`,
+                                `ตัวเลือกสำหรับ ${e.description}`,
+                              )}
+                              items={[
+                                {
+                                  label: tr(
+                                    "Correct expense",
+                                    "แก้ไขค่าใช้จ่าย",
+                                  ),
+                                  onSelect: () => {
+                                    setNotice("");
+                                    setExpenseToCorrect(e.id);
+                                  },
+                                },
+                                {
+                                  label: tr("Delete expense", "ลบค่าใช้จ่าย"),
+                                  danger: true,
+                                  onSelect: () => {
+                                    if (!expenseActionBusy)
+                                      void deleteExpense(e);
+                                  },
+                                },
+                              ]}
+                            />
+                          )}
+                        </div>
+                        <p class="expense-meta">
+                          {tr("Paid by", "ผู้จ่าย")}:{" "}
+                          {tripMembers.find((m) => m.id === e.paid_by_member_id)
+                            ?.display_name ?? tr("Unknown", "ไม่ทราบ")}
+                          {e.expense_time && (
+                            <>
+                              {" · "}
+                              {e.expense_time.slice(0, 5)}
+                            </>
+                          )}
+                        </p>
+                        {share && (
+                          <p class="expense-meta">
+                            {tr("Your share", "ส่วนของคุณ")} ·{" "}
+                            {formatMinor(share.owed_minor, e.currency, locale)}
+                          </p>
+                        )}
+                        {expenseRateLabel(e)}
+                        {detailId === e.id && (
+                          <ExpenseDialog
+                            title={e.description}
+                            closeLabel={closeLabel}
+                            onDismiss={() => setDetailId(null)}
+                          >
+                            <strong>{expenseAmountLabel(e)}</strong>
+                            {!!e.shares?.length && (
+                              <section class="expense-extra">
+                                <h4>
+                                  {tr("Split details", "รายละเอียดการหาร")} (
+                                  {e.shares.length})
+                                </h4>
+                                <ul class="expense-balances">
+                                  {e.shares.map((share) => (
+                                    <li key={share.trip_member_id}>
+                                      <span>
+                                        {tripMembers.find(
+                                          (m) => m.id === share.trip_member_id,
+                                        )?.display_name ??
+                                          tr("Unknown", "ไม่ทราบ")}
+                                      </span>
+                                      <span>
+                                        {formatMinor(
+                                          share.owed_minor,
+                                          e.currency,
+                                          locale,
+                                        )}
+                                      </span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </section>
+                            )}
+                            {expenseRevisionsQuery.data?.filter(
+                              (revision) => revision.expense_id === e.id,
+                            ).length ? (
+                              <section class="expense-history">
+                                <h4>
+                                  {tr("Correction history", "ประวัติการแก้ไข")}
+                                </h4>
+                                {expenseRevisionsQuery.data
+                                  .filter(
+                                    (revision) => revision.expense_id === e.id,
+                                  )
+                                  .map((revision) => {
+                                    const previous =
+                                      revision.previous_values.expense;
+                                    const corrected =
+                                      revision.result_values?.expense ?? e;
+                                    return (
+                                      <p key={revision.id}>
+                                        {new Date(
+                                          revision.changed_at,
+                                        ).toLocaleString(
+                                          thai ? "th-TH" : "en",
+                                          {
+                                            dateStyle: "medium",
+                                            timeStyle: "short",
+                                            timeZone: destinationTimezone,
+                                          },
+                                        )}
+                                        {previous && (
+                                          <>
+                                            <br />
+                                            {tr("Amount", "จำนวนเงิน")}:{" "}
+                                            {expenseAmountLabel(previous)} →{" "}
+                                            {expenseAmountLabel(corrected)}
+                                            {previous.description !==
+                                            corrected.description ? (
+                                              <>
+                                                <br />
+                                                {tr(
+                                                  "Description",
+                                                  "รายละเอียด",
+                                                )}
+                                                : {previous.description} →{" "}
+                                                {corrected.description}
+                                              </>
+                                            ) : null}
+                                          </>
+                                        )}
+                                      </p>
+                                    );
+                                  })}
+                              </section>
+                            ) : null}
+                            <ReceiptAttachment
+                              expenseId={e.id}
+                              tripId={trip.id}
+                              uid={uid}
+                              organizer={organizer}
+                              thai={thai}
+                              active={trip.status === "active"}
+                            />
+                          </ExpenseDialog>
+                        )}
+                        {organizer &&
+                          !senior &&
+                          trip.status === "active" &&
+                          expenseToCorrect === e.id && (
+                            <ExpenseDialog
+                              title={tr("Correct expense", "แก้ไขค่าใช้จ่าย")}
+                              closeLabel={closeLabel}
+                              onDismiss={() => closeExpenseCorrection(e.id)}
+                              notice={notice}
+                            >
+                              <form
+                                ref={correctionForm}
+                                onInput={previewOnInput}
+                                class="editor-panel expense-editor expense-correction"
+                                tabIndex={-1}
+                                aria-label={tr(
+                                  "Correct expense",
+                                  "แก้ไขค่าใช้จ่าย",
+                                )}
+                                onSubmit={(event) =>
+                                  void correctExpense(event, e)
+                                }
+                              >
+                                <label>
+                                  {tr("Description", "รายละเอียด")}
+                                  <input
+                                    name="description"
+                                    required
+                                    maxLength={240}
+                                    defaultValue={e.description}
+                                  />
+                                </label>
+                                <label>
+                                  {tr(
+                                    `Amount (${trip.base_currency})`,
+                                    `จำนวนเงิน (${trip.base_currency})`,
+                                  )}
+                                  <input
+                                    name="amount"
+                                    type="number"
+                                    min={currencyIncrement(
+                                      trip.base_currency,
+                                      thai ? "th-TH" : "en",
+                                    )}
+                                    step={currencyIncrement(
+                                      trip.base_currency,
+                                      thai ? "th-TH" : "en",
+                                    )}
+                                    defaultValue={correctionPrimaryAmount(e)}
+                                  />
+                                </label>
+                                {correctionHomeField(e)}
+                                <label>
+                                  {tr("Paid by", "ผู้จ่าย")}
+                                  <select name="payer" required>
+                                    {!approved.some(
+                                      (m) => m.id === e.paid_by_member_id,
+                                    ) && (
+                                      <option value="" selected disabled>
+                                        {tr(
+                                          "Select an eligible payer",
+                                          "เลือกผู้จ่ายที่ยังอยู่ในทริป",
+                                        )}
+                                      </option>
+                                    )}
+                                    {approved.map((m) => (
+                                      <option
+                                        key={m.id}
+                                        value={m.id}
+                                        selected={m.id === e.paid_by_member_id}
+                                      >
+                                        {m.display_name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                                {splitFields(e)}
+                                <label>
+                                  {tr("Date (optional)", "วันที่ (ไม่บังคับ)")}
+                                  <input
+                                    name="expenseDate"
+                                    type="date"
+                                    defaultValue={e.expense_date ?? ""}
+                                    onInput={(event) => {
+                                      const time =
+                                        event.currentTarget.form?.elements.namedItem(
+                                          "expenseTime",
+                                        ) as HTMLInputElement | null;
+                                      if (time) {
+                                        time.disabled =
+                                          !event.currentTarget.value;
+                                        if (!event.currentTarget.value)
+                                          time.value = "";
+                                      }
+                                    }}
+                                  />
+                                </label>
+                                <label>
+                                  {tr("Time (optional)", "เวลา (ไม่บังคับ)")}
+                                  <input
+                                    name="expenseTime"
+                                    type="time"
+                                    defaultValue={
+                                      e.expense_time?.slice(0, 5) ?? ""
+                                    }
+                                    disabled={!e.expense_date}
+                                  />
+                                </label>
+                                <div class="expense-editor-actions">
+                                  <Button size="small">
+                                    {tr("Save correction", "บันทึกการแก้ไข")}
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="small"
+                                    appearance="secondary"
+                                    onClick={() => closeExpenseCorrection(e.id)}
+                                  >
+                                    {tr("Cancel", "ยกเลิก")}
+                                  </Button>
+                                </div>
+                              </form>
+                            </ExpenseDialog>
+                          )}
+                      </article>
+                    </Fragment>
+                  );
+                })
+              ) : (
+                <p role="status">
+                  {expensesQuery.isLoading
+                    ? tr("Loading expenses…", "กำลังโหลดค่าใช้จ่าย…")
+                    : expensesQuery.isError
+                      ? tr(
+                          "Expenses could not be loaded.",
+                          "โหลดค่าใช้จ่ายไม่สำเร็จ",
+                        )
+                      : tr("No expenses yet.", "ยังไม่มีค่าใช้จ่าย")}
+                </p>
+              )}
+            </>
           )}
         </div>
       ) : (
