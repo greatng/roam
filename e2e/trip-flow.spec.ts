@@ -827,7 +827,7 @@ for (const { currency, valid, invalid, minor, corrected, correctedMinor } of [
       .getByRole("button", { name: "Expenses", exact: true })
       .click();
     const entry = page.locator(".expense-entry");
-    await entry.locator(":scope > summary").click();
+    await page.locator(".expense-add").click();
     const amount = entry.getByLabel(`Amount (${currency})`);
     await amount.fill("0");
     expect(
@@ -914,7 +914,7 @@ test.describe("destination-local expense date", () => {
       .getByRole("button", { name: "Expenses" })
       .click();
     const expenseEntry = page.locator(".expense-entry");
-    await expenseEntry.locator(":scope > summary").click();
+    await page.locator(".expense-add").click();
     const date = expenseEntry.getByLabel("Date (optional)");
     const time = expenseEntry.getByLabel("Time (optional, requires date)");
     await expect(date).toHaveValue("2026-11-03");
@@ -942,7 +942,7 @@ test.describe("destination-local expense date", () => {
       });
 
     // Reopen after save: a fresh expense starts with destination-local today.
-    await expenseEntry.locator(":scope > summary").click();
+    await page.locator(".expense-add").click();
     await expect(date).toHaveValue("2026-11-03");
     await expect(time).toBeEnabled();
   });
@@ -963,6 +963,7 @@ test("keeps a pending receipt retryable without duplicating metadata, and preser
   const expense = page
     .locator("article.stop")
     .filter({ hasText: "Airport taxi" });
+  await expense.locator(".ledger-open").click();
   await expense.getByText("Attach receipt", { exact: true }).click();
   const pngData = await page.evaluate(() => {
     const canvas = document.createElement("canvas");
@@ -1054,8 +1055,9 @@ test("records an external transfer once and replaces the suggestion with pending
   await openTrip(page);
   await page.getByRole("button", { name: "Expenses", exact: true }).click();
   await expect(page.locator(".expense-personal")).toContainText(
-    "Owes 4.50 THB",
+    "You owe 4.50 THB",
   );
+  await page.getByRole("button", { name: "Settlements" }).click();
   const transfer = page.getByRole("button", {
     name: "Record completed transfer",
   });
@@ -1071,13 +1073,16 @@ test("records an external transfer once and replaces the suggestion with pending
   const row = page
     .locator(".expense-record")
     .filter({ hasText: "Airport taxi" });
+  await page.locator(".ledger-tabs").getByText("Expenses").click();
+  await row.locator(".ledger-open").click();
   await row.locator(".receipt-attachment > summary").click();
   await expect(
     row.getByRole("img", { name: "Saved receipt photo" }),
   ).toBeVisible();
 
   const editor = page.locator(".expense-entry");
-  await editor.getByText("Add expense", { exact: true }).click();
+  await page.keyboard.press("Escape");
+  await page.locator(".expense-add").click();
   await expect(editor.getByLabel("Paid by")).toHaveValue(bob);
 });
 
@@ -1092,9 +1097,19 @@ test("expense actions and cards keep consistent dimensions in both languages and
   await openTrip(page);
   await page.getByRole("button", { name: "Expenses", exact: true }).click();
   const workspace = page.locator(".expenses-workspace");
-  const primary = workspace.locator(".expense-entry > summary");
+  const primary = workspace.locator(".expense-add");
   await primary.press("Enter");
   await expect(workspace.locator(".expense-editor")).toBeVisible();
+  const dialog = page.getByRole("dialog");
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await page.keyboard.press("Escape");
+  await expect(primary).toBeFocused();
+  await workspace.getByRole("button", { name: "View balances" }).click();
+  await expect(dialog).toContainText("Niran");
+  await page.keyboard.press("Escape");
+  await expect(workspace.locator("details")).toHaveCount(0);
 
   for (const thai of [false, true]) {
     if (thai) await page.getByRole("button", { name: "ไทย / English" }).click();
@@ -1103,17 +1118,13 @@ test("expense actions and cards keep consistent dimensions in both languages and
       await expect(page.locator("html")).toHaveAttribute("data-theme", mode);
       const metrics = await workspace.evaluate((root) => {
         const actions = root.querySelectorAll(
-          ".expense-entry > summary, .expense-editor button, .expense-settlements button",
+          ".expense-add, .ledger-tabs button, .expense-personal button",
         );
         const cards = Array.from(
-          root.querySelectorAll(
-            ".expense-entry, .expense-personal, .expense-record",
-          ),
+          root.querySelectorAll(".expense-personal, .expense-record"),
         );
         const metadata = root.querySelector(".expense-meta")!;
-        const disclosure = root.querySelector(
-          ".expense-record .expense-extra > summary",
-        )!;
+        const recordMeta = root.querySelector(".expense-record .expense-meta")!;
         return {
           actions: Array.from(actions, (action) => {
             const style = getComputedStyle(action);
@@ -1129,7 +1140,7 @@ test("expense actions and cards keep consistent dimensions in both languages and
           ),
           sameSecondaryType:
             getComputedStyle(metadata).fontSize ===
-            getComputedStyle(disclosure).fontSize,
+            getComputedStyle(recordMeta).fontSize,
           fits: document.documentElement.scrollWidth <= window.innerWidth,
         };
       });
@@ -1140,7 +1151,7 @@ test("expense actions and cards keep consistent dimensions in both languages and
           1,
         );
       }
-      expect(metrics.cardInsets).toHaveLength(3);
+      expect(metrics.cardInsets).toHaveLength(2);
       expect(new Set(metrics.cardInsets).size).toBe(1);
       expect(metrics.sameSecondaryType).toBe(true);
       expect(metrics.fits).toBe(true);
@@ -1164,7 +1175,7 @@ test("creates an expense with a private receipt in one flow", async ({
     .getByRole("button", { name: "Expenses", exact: true })
     .click();
   const form = page.locator(".expense-entry");
-  await form.locator(":scope > summary").click();
+  await page.locator(".expense-add").click();
   await expect(form.getByLabel("Amount (THB)")).toHaveValue("");
   await expect(form.getByLabel("Date (optional)")).toHaveValue("2026-11-02");
   await form.getByLabel("What was it for?").fill("Market lunch");
@@ -1227,14 +1238,15 @@ test("refresh keeps the chosen tab even when an expense draft exists", async ({
   ).toHaveAttribute("aria-current", "page");
   await nav().getByRole("button", { name: "Expenses", exact: true }).click();
   const form = page.locator(".expense-entry");
-  await form.locator(":scope > summary").click();
-  await expect(form.locator("form")).toBeFocused();
+  await page.locator(".expense-add").click();
+  await expect(form.getByLabel("What was it for?")).toBeFocused();
   await form.getByLabel("What was it for?").fill("Keep this draft");
   await form.getByLabel("Amount (THB)").fill("320");
   // Opening the file picker waits until the draft is durable.
   const chooser = page.waitForEvent("filechooser");
   await form.getByRole("button", { name: "Choose file", exact: true }).click();
   await chooser;
+  await page.keyboard.press("Escape");
   for (const tab of ["Itinerary", "Trip", "Overview"]) {
     await nav().getByRole("button", { name: tab, exact: true }).click();
     await page.reload();
@@ -1251,7 +1263,7 @@ test("refresh keeps the chosen tab even when an expense draft exists", async ({
     "Keep this draft",
   );
   await expect(form.getByLabel("Amount (THB)")).toHaveValue("320");
-  await expect(expenseTab).toBeFocused();
+  await expect(form.getByLabel("What was it for?")).toBeFocused();
 });
 
 test("restores an unsaved expense after file picker interruption and reload", async ({
@@ -1265,7 +1277,7 @@ test("restores an unsaved expense after file picker interruption and reload", as
     .getByRole("button", { name: "Expenses", exact: true })
     .click();
   let form = page.locator(".expense-entry");
-  await form.locator(":scope > summary").click();
+  await page.locator(".expense-add").click();
   await form.getByLabel("What was it for?").fill("Receipt draft dinner");
   await form.getByLabel("Amount (THB)").fill("420");
   await form.getByLabel("Date (optional)").fill("2026-11-03");
@@ -1322,7 +1334,7 @@ test("restores an unsaved expense after file picker interruption and reload", as
     .getByRole("navigation", { name: "Trip sections" })
     .getByRole("button", { name: "Expenses", exact: true })
     .click();
-  await page.locator(".expense-entry > summary").click();
+  await page.locator(".expense-add").click();
   await expect(
     page.locator(".expense-entry").getByLabel("What was it for?"),
   ).toHaveValue("");
@@ -1355,7 +1367,7 @@ test("receipt file picker works without direct camera controls in both expense f
   };
 
   const form = page.locator(".expense-entry");
-  await form.locator(":scope > summary").click();
+  await page.locator(".expense-add").click();
   const nativeChooserPromise = page.waitForEvent("filechooser");
   await form.getByRole("button", { name: "Choose file" }).click();
   const nativeChooser = await nativeChooserPromise;
@@ -1369,10 +1381,12 @@ test("receipt file picker works without direct camera controls in both expense f
 
   await expect(form.getByRole("button", { name: "Take photo" })).toHaveCount(0);
   await expect(form.locator("input[capture]")).toHaveCount(0);
+  await page.keyboard.press("Escape");
 
   const expense = page
     .locator("article.stop")
     .filter({ hasText: "Airport taxi" });
+  await expense.locator(".ledger-open").click();
   await expense.getByText("Attach receipt", { exact: true }).click();
   const attachmentNativePromise = page.waitForEvent("filechooser");
   await expense.getByRole("button", { name: "Choose file" }).click();
@@ -1402,7 +1416,7 @@ test("after financial save, a receipt upload retry never creates the expense aga
     .getByRole("button", { name: "Expenses", exact: true })
     .click();
   const form = page.locator(".expense-entry");
-  await form.locator(":scope > summary").click();
+  await page.locator(".expense-add").click();
   await form.getByLabel("What was it for?").fill("Receipt retry lunch");
   await form.getByLabel("Amount (THB)").fill("55");
   const data = await page.evaluate(() => {
@@ -1459,7 +1473,7 @@ test("keeps the compressed receipt in the outbox across reload and resumes the s
     .getByRole("button", { name: "Expenses", exact: true })
     .click();
   const form = page.locator(".expense-entry");
-  await form.locator(":scope > summary").click();
+  await page.locator(".expense-add").click();
   await form.getByLabel("What was it for?").fill("Offline receipt expense");
   await form.getByLabel("Amount (THB)").fill("80");
   const data = await page.evaluate(() => {
@@ -1639,6 +1653,7 @@ test("compresses a receipt before upload, displays it, and removes its private f
   const expense = page
     .locator("article.stop")
     .filter({ hasText: "Airport taxi" });
+  await expense.locator(".ledger-open").click();
   await expense.getByText("Attach receipt", { exact: true }).click();
   const pngData = await page.evaluate(() => {
     const canvas = document.createElement("canvas");
@@ -1812,7 +1827,7 @@ test("mocked enrolled itinerary and expense flow; keyboard and labels; preview c
     .getByRole("navigation", { name: "Trip sections" })
     .getByRole("button", { name: "Expenses" })
     .click();
-  await page.locator(".expense-entry > summary").click();
+  await page.locator(".expense-add").click();
   const expenseEntry = page.locator(".expense-entry");
   await expenseEntry.getByLabel("What was it for?").fill("Street food");
   await expenseEntry.getByLabel("Amount (THB)").fill("6.01");
@@ -1852,7 +1867,7 @@ test("mocked enrolled itinerary and expense flow; keyboard and labels; preview c
   const addedExpense = page
     .locator("article.stop")
     .filter({ hasText: "Street food" });
-  await expect(addedExpense.locator("time")).toHaveAttribute(
+  await expect(page.locator(".ledger-date time").first()).toHaveAttribute(
     "datetime",
     "2026-11-02",
   );
@@ -3095,7 +3110,7 @@ test("offline expense stays queued until reconnect, then receives fixture acknow
     .click();
 
   await context.setOffline(true);
-  await page.locator(".expense-entry > summary").click();
+  await page.locator(".expense-add").click();
   const expenseEntry = page.locator(".expense-entry");
   await expenseEntry.getByLabel("What was it for?").fill("Offline noodles");
   await expenseEntry.getByLabel("Amount (THB)").fill("42.00");
@@ -3149,7 +3164,7 @@ test("failed offline expense can be inspected and retried with its original ID",
     .click();
   fixtureState.failNextExpense();
   await context.setOffline(true);
-  await page.locator(".expense-entry > summary").click();
+  await page.locator(".expense-add").click();
   const expenseEntry = page.locator(".expense-entry");
   await expenseEntry.getByLabel("What was it for?").fill("Retry noodles");
   await expenseEntry.getByLabel("Amount (THB)").fill("25.00");
@@ -4838,11 +4853,13 @@ test("reports home currency and exports after the destination end date", async (
     .getByRole("button", { name: "Expenses", exact: true })
     .click();
 
+  await page.getByRole("button", { name: "Expense options" }).click();
   await expect(page.getByText("Export expenses", { exact: true })).toHaveCount(
     0,
   );
+  await page.keyboard.press("Escape");
   const entry = page.locator(".expense-entry");
-  await entry.locator(":scope > summary").click();
+  await page.locator(".expense-add").click();
   await entry.getByLabel("What was it for?").fill("Dual charge");
   await entry.getByRole("button", { name: "Save expense" }).click();
   await expect(
@@ -4851,9 +4868,11 @@ test("reports home currency and exports after the destination end date", async (
   await entry.getByLabel("Amount (THB)", { exact: true }).fill("9");
   await entry.getByLabel("Additional currency").selectOption("JPY");
   await entry.getByLabel("Additional amount").fill("38");
+  await expect(entry).toContainText("1 THB ≈ 4.2222222 JPY");
   await page.reload();
   await expect(entry.getByLabel("Additional currency")).toHaveValue("JPY");
   await expect(entry.getByLabel("Additional amount")).toHaveValue("38");
+  await expect(entry).toContainText("1 THB ≈ 4.2222222 JPY");
   await entry.getByRole("button", { name: "Save expense" }).click();
   const dual = page.locator("article").filter({ hasText: "Dual charge" });
   await expect(dual).toContainText("9.00 THB · 38 JPY");
@@ -4864,24 +4883,20 @@ test("reports home currency and exports after the destination end date", async (
     p_home_currency: "THB",
     p_home_amount_minor: "900",
   });
-  await dual.getByText(/^Split details/).click();
+  await dual.locator(".ledger-open").click();
   await expect(dual.locator(".expense-balances")).toContainText("19 JPY");
+  await page.keyboard.press("Escape");
   await chooseOverflowAction(dual, "Dual charge", "Correct expense");
   await expect(dual.getByLabel("Amount (THB)", { exact: true })).toHaveValue(
     "9.00",
   );
   await dual.getByLabel("Additional amount").fill("42");
+  await expect(dual.getByRole("dialog")).toContainText("1 THB ≈ 4.6666667 JPY");
   await dual.getByRole("button", { name: "Save correction" }).click();
   await expect(dual).toContainText("9.00 THB · 42 JPY");
   await expect(dual).toContainText("1 THB ≈ 4.6666667 JPY");
 
-  if (
-    !(await entry
-      .locator(":scope > summary")
-      .evaluate((el) => (el.parentElement as HTMLDetailsElement).open))
-  ) {
-    await entry.locator(":scope > summary").click();
-  }
+  await page.locator(".expense-add").click();
   await entry.getByLabel("What was it for?").fill("Home-only charge");
   await entry.getByLabel("Additional currency").selectOption("JPY");
   await entry.getByLabel("Additional amount").fill("500");
@@ -4892,8 +4907,9 @@ test("reports home currency and exports after the destination end date", async (
   await expect(homeOnly).toContainText("500 JPY");
   await expect(homeOnly).not.toContainText("Exchange rate");
   await expect(page.locator(".expense-personal")).toContainText(
-    "Is owed 271 JPY",
+    "You are owed 271 JPY",
   );
+  await page.getByRole("button", { name: "Settlements" }).click();
   await expect(page.locator(".expense-settlements")).toContainText("271 JPY");
   expect(fixture.getSavedExpense()).toMatchObject({
     p_currency: "JPY",
@@ -4907,7 +4923,10 @@ test("reports home currency and exports after the destination end date", async (
   await expect(homeOnly).toContainText("500 JPY");
 
   await page.clock.fastForward(90_000);
-  await page.getByText("Export expenses", { exact: true }).click();
+  await page.getByRole("button", { name: "Expense options" }).click();
+  await expect(
+    page.getByText("Export expenses", { exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByRole("link", { name: "Open Google Sheets" }),
   ).toHaveAttribute("href", "https://sheets.google.com/");
@@ -4920,8 +4939,10 @@ test("reports home currency and exports after the destination end date", async (
   const bytes = await readFile(path);
   expect(bytes.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 3, 4]));
 
+  await page.keyboard.press("Escape");
   await page.emulateMedia({ colorScheme: "dark" });
   await page.getByRole("button", { name: "ไทย / English" }).click();
+  await page.getByRole("button", { name: "ตัวเลือกค่าใช้จ่าย" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(
     page.getByRole("button", { name: "ดาวน์โหลด Excel (.xlsx)" }),
@@ -4942,7 +4963,10 @@ test("an approved traveler can export expenses from an archived trip", async ({
     .getByRole("navigation", { name: "Trip sections" })
     .getByRole("button", { name: "Expenses", exact: true })
     .click();
-  await page.getByText("Export expenses", { exact: true }).click();
+  await page.getByRole("button", { name: "Expense options" }).click();
+  await expect(
+    page.getByText("Export expenses", { exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Download Excel (.xlsx)" }),
   ).toBeEnabled();
@@ -4959,7 +4983,7 @@ test("saves percentage and exact expense shares as amounts", async ({
     .getByRole("button", { name: "Expenses", exact: true })
     .click();
   const entry = page.locator(".expense-entry");
-  await entry.locator(":scope > summary").click();
+  await page.locator(".expense-add").click();
   await entry.getByLabel("What was it for?").fill("Uneven drinks");
   await entry.getByLabel("Amount (THB)", { exact: true }).fill("10.01");
   await entry.getByLabel("Split method").selectOption("percentage");
@@ -5010,7 +5034,9 @@ test("saves percentage and exact expense shares as amounts", async ({
 
 test("creates a subgroup and keeps its expense out of the whole-trip ledger", async ({
   page,
-}) => {
+}, testInfo) => {
+  if (testInfo.project.use.hasTouch)
+    await page.setViewportSize({ width: 320, height: 650 });
   await page.clock.setFixedTime(new Date("2026-11-05T04:00:00Z"));
   const fixture = await installFixture(page, { linkedMember: true });
   await page.goto("/");
@@ -5019,8 +5045,16 @@ test("creates a subgroup and keeps its expense out of the whole-trip ledger", as
     .getByRole("navigation", { name: "Trip sections" })
     .getByRole("button", { name: "Expenses", exact: true })
     .click();
-  await page.getByText("Create expense group", { exact: true }).click();
+  await page
+    .getByRole("button", { name: "Create expense group" })
+    .press("Enter");
+  await expect(page.getByLabel("Group name")).toBeFocused();
+  const sheet = page.getByRole("dialog");
+  expect(await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
   await page.getByLabel("Group name").fill("Matcha Group");
+  await page.screenshot({ path: testInfo.outputPath("group-form.png") });
   await page
     .getByRole("group", { name: "Group members" })
     .getByLabel("Niran")
@@ -5031,8 +5065,14 @@ test("creates a subgroup and keeps its expense out of the whole-trip ledger", as
     exact: true,
   });
   await expect(group).toHaveValue("55555555-5555-4555-8555-555555555556");
+  await expect(group.locator("option:checked")).toContainText("Matcha Group");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
   const entry = page.locator(".expense-entry");
-  await entry.locator(":scope > summary").click();
+  await page.locator(".expense-add").click();
   await entry.getByLabel("What was it for?").fill("Matcha latte");
   await entry.getByLabel("Amount (THB)", { exact: true }).fill("100");
   await entry.getByLabel("Split method").selectOption("percentage");
@@ -5056,12 +5096,23 @@ test("creates a subgroup and keeps its expense out of the whole-trip ledger", as
   await expect(page.getByRole("heading", { name: "Airport taxi" })).toHaveCount(
     0,
   );
-  await page.getByText("Export expenses", { exact: true }).click();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page
+    .locator(".expenses-workspace")
+    .screenshot({
+      animations: "disabled",
+      path: testInfo.outputPath("group-ledger.png"),
+    });
+  await page.getByRole("button", { name: "Expense options" }).click();
+  await expect(
+    page.getByText("Export expenses", { exact: true }),
+  ).toBeVisible();
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download Excel (.xlsx)" }).click();
   expect((await download).suggestedFilename()).toBe(
     "Matcha Group-expenses.xlsx",
   );
+  await page.keyboard.press("Escape");
   await group.selectOption("");
   await expect(
     page.getByRole("heading", { name: "Airport taxi" }),

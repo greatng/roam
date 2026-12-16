@@ -19,15 +19,15 @@ export function ExpenseCurrencySettings({
 }) {
   const [message, setMessage] = useState("");
   return (
-    <details class="expense-reporting">
-      <summary>
+    <section class="expense-reporting">
+      <h4>
         {home
           ? tr(
               `Currencies · ${primary} / ${home}`,
               `สกุลเงิน · ${primary} / ${home}`,
             )
           : tr(`Currency · ${primary}`, `สกุลเงิน · ${primary}`)}
-      </summary>
+      </h4>
       <p>
         {tr(
           `Trip currency (primary) · ${primary}`,
@@ -68,7 +68,7 @@ export function ExpenseCurrencySettings({
         <Button type="submit">{tr("Save currencies", "บันทึกสกุลเงิน")}</Button>
         {message && <p role="status">{message}</p>}
       </form>
-    </details>
+    </section>
   );
 }
 
@@ -141,8 +141,8 @@ export function ExpenseExport({
   }
 
   return (
-    <details class="expense-reporting">
-      <summary>{tr("Export expenses", "ส่งออกค่าใช้จ่าย")}</summary>
+    <section class="expense-reporting">
+      <h4>{tr("Export expenses", "ส่งออกค่าใช้จ่าย")}</h4>
       <Button
         type="button"
         onClick={() => void download()}
@@ -169,6 +169,6 @@ export function ExpenseExport({
           )}
         </p>
       )}
-    </details>
+    </section>
   );
 }
