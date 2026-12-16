@@ -2294,3 +2294,22 @@ body:has(.expense-dialog[open]) { overflow: hidden; }
 .expense-split-member:not(:has(input[type="checkbox"]:checked)) :is(.expense-split-percent, .expense-split-amount) {
   display: none;
 }
+
+.discount-fields {
+  display: grid;
+  gap: var(--expense-gap);
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr);
+}
+.discount-fields fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  padding: 0.5rem 0.75rem;
+  gap: 0.5rem;
+  margin: 0;
+  min-width: 0;
+}
+.discount-fields :is(label, p) { min-width: 0; margin: 0; }
+.discount-fields button { justify-self: start; }
+.discount-fields .expense-editor-actions { align-items: center; }
+.discount-fields output { font-weight: 700; }

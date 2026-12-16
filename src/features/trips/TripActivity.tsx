@@ -1,3 +1,13 @@
+import { formatMinor, minorToMajorInput } from "../expenses/format";
+import { DiscountFields } from "../expenses/DiscountFields";
+import {
+  type Discount,
+  discountInputs,
+  discountLabel,
+  discountTotals,
+  netExpense,
+  resolveDiscounts,
+} from "../expenses/discounts";
 import { ExpenseDialog } from "../expenses/ExpenseDialog";
 import {
   ExpenseCurrencySettings,
@@ -39,7 +49,6 @@ import {
 } from "../offline/db";
 import {
   calculateBalances,
-  currencyDigits,
   enteredExpenseAmounts,
   expenseExchangeRate,
   currencyIncrement,
@@ -108,6 +117,7 @@ type Item = {
   plan_date?: string | null;
 };
 type ExpenseAmounts = {
+  discounts?: Discount[];
   amount_minor: number | string;
   currency: string;
   home_currency?: string | null;
@@ -189,43 +199,6 @@ function mayUseOfflineCache(error: unknown) {
   )
     return false;
   return !navigator.onLine || !candidate?.status || candidate.status >= 500;
-}
-function formatMinor(
-  amount: bigint | number | string,
-  currency: string,
-  locale: string,
-) {
-  const value = BigInt(amount);
-  let digits = 2;
-  try {
-    digits =
-      new Intl.NumberFormat(locale, {
-        style: "currency",
-        currency,
-      }).resolvedOptions().maximumFractionDigits ?? 2;
-  } catch {
-    /* Currency metadata fallback. */
-  }
-  const scale = 10n ** BigInt(digits);
-  const abs = value < 0n ? -value : value;
-  const major = abs / scale;
-  const fraction = digits
-    ? `.${String(abs % scale).padStart(digits, "0")}`
-    : "";
-  const formatted = new Intl.NumberFormat(locale).format(major);
-  return `${value < 0n ? "−" : ""}${formatted}${fraction} ${currency}`;
-}
-function minorToMajorInput(
-  amount: bigint | number | string,
-  currency: string,
-  locale: string,
-) {
-  const digits = currencyDigits(currency, locale);
-  const value = BigInt(amount);
-  const scale = 10n ** BigInt(digits);
-  const whole = value / scale;
-  if (!digits) return whole.toString();
-  return `${whole}.${(value % scale).toString().padStart(digits, "0")}`;
 }
 function toTripLocal(value: string, timezone: string) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -366,7 +339,7 @@ export function TripActivity({
   }
 
   const [preview, setPreview] = useState<ExpenseAmounts | null>(null);
-  function updateRate(form: HTMLFormElement) {
+  function updateAmountPreview(form: HTMLFormElement) {
     try {
       const amounts = readExpenseAmounts(new FormData(form));
       if ("p_home_amount_minor" in amounts && amounts.p_home_amount_minor) {
@@ -378,6 +351,11 @@ export function TripActivity({
         });
         return;
       }
+      setPreview({
+        amount_minor: amounts.p_amount_minor,
+        currency: amounts.p_currency,
+      });
+      return;
     } catch {
       // Incomplete amounts are validated on submit.
     }
@@ -388,7 +366,7 @@ export function TripActivity({
     if (
       ["amount", "additionalCurrency", "additionalAmount"].includes(field.name)
     )
-      updateRate(event.currentTarget as HTMLFormElement);
+      updateAmountPreview(event.currentTarget as HTMLFormElement);
   }
 
   function additionalCurrencyFields(
@@ -696,7 +674,7 @@ export function TripActivity({
   const dismissPanel = () => setPanel(null);
   useEffect(() => {
     const form = correctionForm.current ?? expenseDraft.form.current;
-    if (form) updateRate(form);
+    if (form) updateAmountPreview(form);
     else setPreview(null);
   }, [panel, expenseToCorrect, expenseDraft.restored, tab]);
   useEffect(() => {
@@ -947,7 +925,9 @@ export function TripActivity({
           )
         : calculateBalances(
             tripMembers,
-            expenses.filter((expense) => expense.currency === currency),
+            expenses
+              .filter((expense) => expense.currency === currency)
+              .map(netExpense),
             (settlementsQuery.data ?? []).filter(
               (settlement) => settlementCurrency(settlement) === currency,
             ),
@@ -1326,6 +1306,12 @@ export function TripActivity({
         p_trip_id: trip.id,
         p_payer_member_id: payer,
         ...amounts,
+        p_discounts: resolveDiscounts(
+          JSON.parse(String(f.get("discounts") ?? "[]")),
+          amounts.p_amount_minor,
+          amounts.p_currency,
+          thai,
+        ),
         p_description: String(f.get("description")),
         p_expense_date: f.get("expenseDate") || null,
         p_expense_time: f.get("expenseTime") || null,
@@ -1478,6 +1464,12 @@ export function TripActivity({
         p_expected_version: expense.version ?? 1,
         p_payer_member_id: String(f.get("payer")),
         ...amounts,
+        p_discounts: resolveDiscounts(
+          JSON.parse(String(f.get("discounts") ?? "[]")),
+          amounts.p_amount_minor,
+          amounts.p_currency,
+          thai,
+        ),
         p_description: String(f.get("description")),
         p_shares: expenseShares(
           f,
@@ -2611,6 +2603,11 @@ export function TripActivity({
                       />
                     </label>
                     {additionalCurrencyFields(home)}
+                    <DiscountFields
+                      thai={thai}
+                      gross={preview}
+                      initial={expenseDraft.discounts}
+                    />
                     <p class="expense-meta">
                       {tr(
                         "Enter at least one amount. If you enter an additional amount, the split uses that amount.",
@@ -2740,7 +2737,8 @@ export function TripActivity({
               )}
               {expenses.length ? (
                 expenses.map((e, index) => {
-                  const share = e.shares?.find(
+                  const adjusted = netExpense(e);
+                  const share = adjusted.shares.find(
                     (item) => item.trip_member_id === me?.id,
                   );
                   return (
@@ -2774,7 +2772,17 @@ export function TripActivity({
                               {e.description}
                             </button>
                           </h4>
-                          <strong>{expenseAmountLabel(e)}</strong>
+                          <strong>
+                            {e.discounts?.length
+                              ? tr("Net", "สุทธิ") +
+                                " · " +
+                                formatMinor(
+                                  adjusted.amount_minor,
+                                  e.currency,
+                                  locale,
+                                )
+                              : expenseAmountLabel(e)}
+                          </strong>
                           {organizer && !senior && trip.status === "active" && (
                             <OverflowMenu
                               label={tr(
@@ -2821,6 +2829,12 @@ export function TripActivity({
                             {formatMinor(share.owed_minor, e.currency, locale)}
                           </p>
                         )}
+                        {!!e.discounts?.length && (
+                          <p class="expense-meta">
+                            {tr("Original", "ยอดเดิม")} ·{" "}
+                            {expenseAmountLabel(e)}
+                          </p>
+                        )}
                         {expenseRateLabel(e)}
                         {detailId === e.id && (
                           <ExpenseDialog
@@ -2829,14 +2843,29 @@ export function TripActivity({
                             onDismiss={() => setDetailId(null)}
                           >
                             <strong>{expenseAmountLabel(e)}</strong>
-                            {!!e.shares?.length && (
+                            {e.discounts?.map((d, index) => (
+                              <p key={index} class="expense-meta">
+                                {discountLabel(d, e.currency, thai)}
+                              </p>
+                            ))}
+                            {!!e.discounts?.length && (
+                              <strong>
+                                {tr("Net", "สุทธิ")} ·{" "}
+                                {formatMinor(
+                                  adjusted.amount_minor,
+                                  e.currency,
+                                  locale,
+                                )}
+                              </strong>
+                            )}
+                            {!!adjusted.shares.length && (
                               <section class="expense-extra">
                                 <h4>
                                   {tr("Split details", "รายละเอียดการหาร")} (
-                                  {e.shares.length})
+                                  {adjusted.shares.length})
                                 </h4>
                                 <ul class="expense-balances">
-                                  {e.shares.map((share) => (
+                                  {adjusted.shares.map((share) => (
                                     <li key={share.trip_member_id}>
                                       <span>
                                         {tripMembers.find(
@@ -2890,6 +2919,39 @@ export function TripActivity({
                                             {tr("Amount", "จำนวนเงิน")}:{" "}
                                             {expenseAmountLabel(previous)} →{" "}
                                             {expenseAmountLabel(corrected)}
+                                            {previous.discounts?.length ||
+                                            corrected.discounts?.length ? (
+                                              <>
+                                                <br />
+                                                {tr("Net", "สุทธิ")} ·{" "}
+                                                {formatMinor(
+                                                  discountTotals(previous).net,
+                                                  previous.currency,
+                                                  locale,
+                                                )}{" "}
+                                                →{" "}
+                                                {formatMinor(
+                                                  discountTotals(corrected).net,
+                                                  corrected.currency,
+                                                  locale,
+                                                )}
+                                                <br />
+                                                {[previous, corrected]
+                                                  .map(
+                                                    (x) =>
+                                                      x.discounts
+                                                        ?.map((d) =>
+                                                          discountLabel(
+                                                            d,
+                                                            x.currency,
+                                                            thai,
+                                                          ),
+                                                        )
+                                                        .join(", ") || "—",
+                                                  )
+                                                  .join(" → ")}
+                                              </>
+                                            ) : null}
                                             {previous.description !==
                                             corrected.description ? (
                                               <>
@@ -2971,6 +3033,14 @@ export function TripActivity({
                                   />
                                 </label>
                                 {correctionHomeField(e)}
+                                <DiscountFields
+                                  thai={thai}
+                                  gross={preview}
+                                  initial={discountInputs(
+                                    e.discounts ?? [],
+                                    e.currency,
+                                  )}
+                                />
                                 <label>
                                   {tr("Paid by", "ผู้จ่าย")}
                                   <select name="payer" required>

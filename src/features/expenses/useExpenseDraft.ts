@@ -142,6 +142,7 @@ export function useExpenseDraft(ownerId: string, tripId: string) {
   }
 
   return {
+    discounts: JSON.parse(String(draft.current?.fields.discounts ?? "[]")),
     form,
     photo,
     restored,
