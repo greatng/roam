@@ -48,6 +48,7 @@ type FixtureRpcArgs = {
   p_amount_minor?: string;
   p_currency?: string;
   p_home_amount_minor?: string;
+  p_discounts?: unknown[];
   p_home_currency?: string;
   p_operation_id?: string;
   p_description?: string;
@@ -640,6 +641,7 @@ async function installFixture(
         currency: args.p_currency,
         home_currency: args.p_home_currency,
         home_amount_minor: args.p_home_amount_minor,
+        discounts: args.p_discounts,
         description: args.p_description,
         created_at: new Date().toISOString(),
         expense_date: args.p_expense_date,
@@ -664,6 +666,7 @@ async function installFixture(
               currency: args.p_currency,
               home_currency: args.p_home_currency,
               home_amount_minor: args.p_home_amount_minor,
+              discounts: args.p_discounts,
               expense_shares:
                 args.p_shares?.map((share) => ({
                   trip_member_id: share.member_id,
@@ -5097,12 +5100,10 @@ test("creates a subgroup and keeps its expense out of the whole-trip ledger", as
     0,
   );
   await page.emulateMedia({ colorScheme: "dark" });
-  await page
-    .locator(".expenses-workspace")
-    .screenshot({
-      animations: "disabled",
-      path: testInfo.outputPath("group-ledger.png"),
-    });
+  await page.locator(".expenses-workspace").screenshot({
+    animations: "disabled",
+    path: testInfo.outputPath("group-ledger.png"),
+  });
   await page.getByRole("button", { name: "Expense options" }).click();
   await expect(
     page.getByText("Export expenses", { exact: true }),
@@ -5120,4 +5121,57 @@ test("creates a subgroup and keeps its expense out of the whole-trip ledger", as
   await expect(page.getByRole("heading", { name: "Matcha latte" })).toHaveCount(
     0,
   );
+});
+
+test("preserves mixed discounts through draft recovery and post-trip correction", async ({
+  page,
+}, testInfo) => {
+  if (testInfo.project.use.hasTouch)
+    await page.setViewportSize({ width: 320, height: 650 });
+  await page.clock.setFixedTime(new Date("2026-11-08T04:00:00Z"));
+  const fixture = await installFixture(page);
+  await page.goto("/");
+  await openTrip(page);
+  await page.getByRole("button", { name: "Expenses", exact: true }).click();
+  await page.locator(".expense-add").click();
+  const form = page.getByRole("dialog");
+  await form.getByLabel("What was it for?").fill("Tea set");
+  await form.getByLabel("Amount (THB)", { exact: true }).fill("2400");
+  await form.getByLabel("Additional currency").selectOption("JPY");
+  await form.getByLabel("Additional amount").fill("10000");
+  await form.getByRole("button", { name: "Add discount" }).click();
+  const first = form.getByRole("group", { name: "Discount 1", exact: true });
+  await first.getByLabel("Calculate by").selectOption("percent");
+  await first.getByLabel("Discount value").fill("10");
+  await form.getByRole("button", { name: "Add discount" }).click();
+  const second = form.getByRole("group", { name: "Discount 2", exact: true });
+  await second.getByLabel("Type").selectOption("cashback");
+  await second.getByLabel("Benefit").selectOption("payer");
+  await second.getByLabel("Discount value").fill("200");
+  await expect(form).toContainText("Net expense · 8,800 JPY");
+  expect(await form.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await second.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath("discounts.png") });
+  await page.reload();
+  await expect(second.getByLabel("Discount value")).toHaveValue("200");
+  await expect(form).toContainText("Net expense · 8,800 JPY");
+  await form.getByRole("button", { name: "Save expense" }).click();
+  const record = page.locator(".expense-record").filter({ hasText: "Tea set" });
+  await expect(record).toContainText("Your share · 4,300 JPY");
+  await record.locator(".ledger-open").click();
+  await expect(form).toContainText("4,500 JPY");
+  await expect(form).toContainText("Cashback · Payer only");
+  await page.keyboard.press("Escape");
+  await chooseOverflowAction(record, "Tea set", "Correct expense");
+  await expect(first.getByLabel("Discount value")).toHaveValue("10");
+  await expect(second.getByLabel("Benefit")).toHaveValue("payer");
+  await first.getByRole("button", { name: "Remove discount" }).click();
+  await expect(first.getByLabel("Discount value")).toHaveValue("200");
+  await form.getByRole("button", { name: "Save correction" }).click();
+  await expect
+    .poll(() => fixture.getSavedCorrection()?.p_discounts)
+    .toEqual([{ kind: "cashback", benefit: "payer", amount_minor: "200" }]);
+  await expect(record).toContainText("Your share · 4,800 JPY");
 });

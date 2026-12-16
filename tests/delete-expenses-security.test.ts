@@ -179,12 +179,24 @@ test("expense deletion preserves history, blocks replay and rejects stale receip
       {member_id: groupPayer, owed_minor: "750"},
       {member_id: groupGuest, owed_minor: "250"},
     ]);
-    const { rows: [{id: groupExpense}] } = await db.query<{id: string}>(
-      "select (create_expense($1,$2,'1000','USD','Matcha',$3,'30000000-0000-4000-8000-000000000009')).id",
-      [group, groupPayer, groupShares],
+    const discounts = JSON.stringify([
+      {kind:"refund",benefit:"shared",amount_minor:"100",basis_points:1000},
+      {kind:"cashback",benefit:"payer",amount_minor:"50"},
+    ]);
+    const addGroupExpense = (items: string) => db.query<{id: string}>(
+      "select (create_expense($1,$2,'1000','USD','Matcha',$3,'30000000-0000-4000-8000-000000000009',p_discounts=>$4)).id",
+      [group, groupPayer, groupShares, items],
     );
+    await expect(addGroupExpense(discounts.replace('"50"', '"950"'))).rejects.toThrow(/exceed/i);
+    await expect(addGroupExpense(discounts.replace('1000','2000'))).rejects.toThrow(/percentage/i);
+    const { rows: [{id: groupExpense}] } = await addGroupExpense(discounts);
+    expect((await addGroupExpense(discounts)).rows[0].id).toBe(groupExpense);
+    await expect(addGroupExpense("[]")).rejects.toThrow(/mismatch/i);
+    const groupDebt = async () => (await db.query("select net_minor from trip_currency_balances($1) where trip_member_id=$2", [group, groupGuest])).rows;
+    expect(await groupDebt()).toEqual([{net_minor:"-225"}]);
     await db.query(`select correct_expense('${group}','${groupExpense}',1,'${groupPayer}','1000','USD','Matcha and milk',
-      '${groupShares}'::jsonb,'30000000-0000-4000-8000-000000000010')`);
+      '${groupShares}','30000000-0000-4000-8000-000000000010',p_discounts=>'[{"kind":"cashback","benefit":"payer","amount_minor":"500"}]')`);
+    expect(await groupDebt()).toEqual([{net_minor:"-250"}]);
     await db.query(`select record_settlement('${group}','${groupGuest}','${groupPayer}','250',
       '30000000-0000-4000-8000-000000000011')`);
     const groupReceipt = (await db.query<{id: string; object_path: string}>(

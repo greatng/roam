@@ -129,9 +129,11 @@ export function ExpenseExport({
       await writeWorkbook(rows, {
         sheet: tr("Expenses", "ค่าใช้จ่าย"),
         stickyRowsCount: 1,
-        columns: [36, 18, 18, 24, 16, 14, 18, 16, 36].map((width) => ({
-          width,
-        })),
+        columns: [36, 18, 18, 24, 16, 14, 18, 16, 36, 60, 20, 22, 18, 18]
+          .slice(0, rows[0].length)
+          .map((width) => ({
+            width,
+          })),
       }).toFile(`${title || "Trip"}-expenses.xlsx`);
     } catch {
       setFailed(true);

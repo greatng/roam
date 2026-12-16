@@ -1,3 +1,4 @@
+import { type Discount, discountLabel, discountTotals } from "./discounts";
 import type { Row, SheetData } from "write-excel-file/browser";
 import {
   currencyDigits,
@@ -6,6 +7,7 @@ import {
 } from "./money";
 
 export type ExportExpense = {
+  discounts?: Discount[];
   description: string;
   expense_date?: string | null;
   expense_time?: string | null;
@@ -62,6 +64,27 @@ export function expenseWorkbookRows(
         "Home currency",
         "Exchange rate (home per 1 trip)",
       ];
+  const showDiscounts = expenses.some(
+    (e) => !e.deleted_at && e.discounts?.length,
+  );
+  if (showDiscounts)
+    headers.push(
+      ...(thai
+        ? [
+            "ส่วนลด",
+            "แบ่งตามสัดส่วน",
+            "เฉพาะผู้จ่าย",
+            "ยอดสุทธิ",
+            "สกุลเงินที่หาร",
+          ]
+        : [
+            "Discount breakdown",
+            "Shared discount",
+            "Payer-only discount",
+            "Net expense",
+            "Split currency",
+          ]),
+    );
   return [
     headers.map((value) => ({ value, fontWeight: "bold" })),
     ...expenses
@@ -83,6 +106,18 @@ export function expenseWorkbookRows(
           additional?.currency ?? null,
           expenseExchangeRate(amounts),
         ];
+        if (showDiscounts) {
+          const { shared, payer, net } = discountTotals(expense);
+          row.push(
+            expense.discounts
+              ?.map((d) => discountLabel(d, expense.currency, thai))
+              .join(" | ") || null,
+            amountCell(shared, expense.currency),
+            amountCell(payer, expense.currency),
+            amountCell(net, expense.currency),
+            expense.currency,
+          );
+        }
         return row;
       }),
   ];
