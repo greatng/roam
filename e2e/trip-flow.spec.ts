@@ -636,6 +636,11 @@ async function installFixture(
               currency: args.p_currency,
               home_currency: args.p_home_currency,
               home_amount_minor: args.p_home_amount_minor,
+              expense_shares:
+                args.p_shares?.map((share) => ({
+                  trip_member_id: share.member_id,
+                  owed_minor: share.owed_minor,
+                })) ?? [],
               paid_by_member_id: args.p_payer_member_id,
               expense_date: args.p_expense_date,
               expense_time: args.p_expense_time,
@@ -4806,11 +4811,17 @@ test("reports home currency and exports after the destination end date", async (
   await expect(dual).toContainText("9.00 THB · 38 JPY");
   await expect(dual).toContainText("1 THB ≈ 4.2222222 JPY");
   expect(fixture.getSavedExpense()).toMatchObject({
-    p_currency: "THB",
-    p_home_currency: "JPY",
-    p_home_amount_minor: "38",
+    p_currency: "JPY",
+    p_amount_minor: "38",
+    p_home_currency: "THB",
+    p_home_amount_minor: "900",
   });
+  await dual.getByText(/^Split details/).click();
+  await expect(dual.locator(".expense-balances")).toContainText("19 JPY");
   await chooseOverflowAction(dual, "Dual charge", "Correct expense");
+  await expect(dual.getByLabel("Amount (THB)", { exact: true })).toHaveValue(
+    "9.00",
+  );
   await dual.getByLabel("Additional amount").fill("42");
   await dual.getByRole("button", { name: "Save correction" }).click();
   await expect(dual).toContainText("9.00 THB · 42 JPY");
@@ -4833,9 +4844,9 @@ test("reports home currency and exports after the destination end date", async (
   await expect(homeOnly).toContainText("500 JPY");
   await expect(homeOnly).not.toContainText("Exchange rate");
   await expect(page.locator(".expense-personal")).toContainText(
-    "Is owed 250 JPY",
+    "Is owed 271 JPY",
   );
-  await expect(page.locator(".expense-settlements")).toContainText("250 JPY");
+  await expect(page.locator(".expense-settlements")).toContainText("271 JPY");
   expect(fixture.getSavedExpense()).toMatchObject({
     p_currency: "JPY",
     p_amount_minor: "500",

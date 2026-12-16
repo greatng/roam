@@ -13,6 +13,13 @@ it("exports actual amounts, leaves absent currencies blank, and skips deleted ch
   const rows = expenseWorkbookRows(
     [
       { ...expense, home_currency: "JPY", home_amount_minor: "38" },
+      {
+        ...expense,
+        currency: "JPY",
+        amount_minor: "38",
+        home_currency: "THB",
+        home_amount_minor: "900",
+      },
       { ...expense, currency: "JPY", amount_minor: "500" },
       { ...expense, deleted_at: "2026-11-04T00:00:00Z" },
     ],
@@ -20,7 +27,7 @@ it("exports actual amounts, leaves absent currencies blank, and skips deleted ch
     "THB",
     false,
   );
-  expect(rows).toHaveLength(3);
+  expect(rows).toHaveLength(4);
   expect(rows[1]).toEqual([
     "=1+1",
     "2026-11-03",
@@ -32,7 +39,8 @@ it("exports actual amounts, leaves absent currencies blank, and skips deleted ch
     "JPY",
     expect.closeTo(38 / 9, 12),
   ]);
-  expect(rows[2].slice(4)).toEqual([
+  expect(rows[2]).toEqual(rows[1]);
+  expect(rows[3].slice(4)).toEqual([
     null,
     null,
     { value: 500, format: "0" },

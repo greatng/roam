@@ -155,6 +155,16 @@ test("expense deletion preserves history, blocks replay and rejects stale receip
       { currency: "JPY", net_minor: "0" },
       { currency: "USD", net_minor: "50" },
     ]);
+    const additionalSplit = `select (create_expense('${trip}','${payer}','500','JPY','Additional split',
+      '${homeShares}'::jsonb,'30000000-0000-4000-8000-000000000008',
+      p_home_currency=>'USD',p_home_amount_minor=>'810')).id`;
+    const additionalExpense = (await db.query<{ id: string }>(additionalSplit)).rows[0].id;
+    expect((await db.query(additionalSplit)).rows).toEqual([{ id: additionalExpense }]);
+    await expect(db.query(additionalSplit.replace("'USD'", "'THB'"))).rejects.toThrow(/invalid paired expense/i);
+    expect((await db.query(currencyBalances)).rows).toEqual([
+      { currency: "JPY", net_minor: "250" },
+      { currency: "USD", net_minor: "50" },
+    ]);
     await db.exec("set request.jwt.claim.sub='ffffffff-ffff-4fff-8fff-ffffffffffff'");
     expect((await db.query(currencyBalances)).rows).toHaveLength(0);
   } finally {

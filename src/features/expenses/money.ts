@@ -122,25 +122,51 @@ export function suggestSettlements(balances: Map<string, bigint>) {
   return result;
 }
 
-/** Home currency units per one trip currency unit, when both amounts were entered. */
-export function expenseExchangeRate(expense: {
+type StoredExpenseAmounts = {
   amount_minor: string | number;
   currency: string;
   home_amount_minor?: string | number | null;
   home_currency?: string | null;
-}) {
-  if (expense.home_amount_minor == null || !expense.home_currency) return null;
-  const trip = Number(expense.amount_minor);
-  const home = Number(expense.home_amount_minor);
+};
+
+/** The ledger stores the split amount first and the other entered amount alongside it. */
+export function enteredExpenseAmounts(
+  expense: StoredExpenseAmounts,
+  primary: string,
+) {
+  const paired =
+    expense.home_currency && expense.home_amount_minor != null
+      ? {
+          currency: expense.home_currency,
+          amountMinor: expense.home_amount_minor,
+        }
+      : null;
+  const split = {
+    currency: expense.currency,
+    amountMinor: expense.amount_minor,
+  };
+  return expense.currency === primary
+    ? { primary: split, additional: paired }
+    : { primary: paired, additional: split };
+}
+
+/** Additional currency units per one unit of the primary currency. */
+export function expenseExchangeRate(
+  amounts: ReturnType<typeof enteredExpenseAmounts>,
+) {
+  const { primary, additional } = amounts;
+  if (!primary || !additional) return null;
+  const primaryAmount = Number(primary.amountMinor);
+  const additionalAmount = Number(additional.amountMinor);
   if (
-    trip <= 0 ||
-    home <= 0 ||
-    !Number.isFinite(trip) ||
-    !Number.isFinite(home)
+    primaryAmount <= 0 ||
+    additionalAmount <= 0 ||
+    !Number.isFinite(primaryAmount) ||
+    !Number.isFinite(additionalAmount)
   )
     return null;
   const digits =
-    currencyDigits(expense.currency, "en") -
-    currencyDigits(expense.home_currency, "en");
-  return (home / trip) * 10 ** digits;
+    currencyDigits(primary.currency, "en") -
+    currencyDigits(additional.currency, "en");
+  return (additionalAmount / primaryAmount) * 10 ** digits;
 }

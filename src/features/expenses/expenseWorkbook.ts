@@ -1,5 +1,9 @@
 import type { Row, SheetData } from "write-excel-file/browser";
-import { currencyDigits, expenseExchangeRate } from "./money";
+import {
+  currencyDigits,
+  enteredExpenseAmounts,
+  expenseExchangeRate,
+} from "./money";
 
 export type ExportExpense = {
   description: string;
@@ -63,25 +67,21 @@ export function expenseWorkbookRows(
     ...expenses
       .filter((expense) => !expense.deleted_at)
       .map((expense) => {
-        const tripCharge = expense.currency === primary;
-        const homeCurrency = tripCharge
-          ? expense.home_currency
-          : expense.currency;
-        const homeAmount = tripCharge
-          ? expense.home_amount_minor
-          : expense.amount_minor;
+        const amounts = enteredExpenseAmounts(expense, primary);
+        const trip = amounts.primary;
+        const additional = amounts.additional;
         const row: Row = [
           expense.description,
           expense.expense_date ?? null,
           expense.expense_time ?? null,
           names.get(expense.paid_by_member_id) ?? expense.paid_by_member_id,
-          tripCharge ? amountCell(expense.amount_minor, primary) : null,
-          tripCharge ? primary : null,
-          homeAmount != null && homeCurrency
-            ? amountCell(homeAmount, homeCurrency)
+          trip ? amountCell(trip.amountMinor, trip.currency) : null,
+          trip?.currency ?? null,
+          additional
+            ? amountCell(additional.amountMinor, additional.currency)
             : null,
-          homeAmount != null ? (homeCurrency ?? null) : null,
-          tripCharge ? expenseExchangeRate(expense) : null,
+          additional?.currency ?? null,
+          expenseExchangeRate(amounts),
         ];
         return row;
       }),
