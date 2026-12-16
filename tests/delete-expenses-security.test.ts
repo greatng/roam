@@ -170,6 +170,11 @@ test("expense deletion preserves history, blocks replay and rejects stale receip
     const { rows: [{ id: group }] } = await db.query<{ id: string }>(
       "select create_expense_group($1, $2, $3) id", [trip, "Matcha Group", [observerMember]],
     );
+    const rename = (id: string, title: string) => db.query("select rename_expense_group($1,$2)", [id,title]);
+    await expect(rename(group, "  ")).rejects.toThrow(/group name/i);
+    await expect(rename(group, "x".repeat(121))).rejects.toThrow(/group name/i);
+    await rename(group, "  Tea Group  ");
+    expect((await db.query("select title from trips where id=$1",[group])).rows).toEqual([{title:"Tea Group"}]);
     const groupMembers = (await db.query<{id: string; user_id: string}>(
       "select id,user_id from trip_members where trip_id=$1", [group],
     )).rows;
@@ -212,12 +217,15 @@ test("expense deletion preserves history, blocks replay and rejects stale receip
     await expect(db.query("select add_managed_member($1,'Other')", [group])).rejects.toThrow(/parent trip/i);
 
     await db.exec(`set request.jwt.claim.sub='${outsider}'`);
+    await expect(rename(group, "Member edit")).rejects.toThrow(/organizer/i);
     expect((await db.query("select description from expenses where trip_id=$1", [group])).rows)
       .toEqual([{description: "Matcha and milk"}]);
     expect((await db.query("select name from storage.objects where name=$1", [groupReceipt.object_path])).rows)
       .toHaveLength(1);
 
     await db.exec(`set request.jwt.claim.sub='${organizer}'`);
+    await expect(rename(trip, "Parent edit")).rejects.toThrow(/active expense group/i);
+    await expect(rename(group, "Parent organizer edit")).rejects.toThrow(/organizer/i);
     for (const table of ["trips","trip_members","expenses","expense_shares","expense_revisions","settlements","expense_receipts"]) {
       const column = table === "trips" ? "id" : "trip_id";
       expect((await db.query(`select from ${table} where ${column}=$1`, [group])).rows).toHaveLength(0);

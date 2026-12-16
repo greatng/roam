@@ -666,8 +666,42 @@ export function TripActivity({
     else if (button.right > right) row.scrollLeft += button.right - right;
   }, [tab, senior]);
   const [panel, setPanel] = useState<
-    "group" | "entry" | "balances" | "options" | null
+    "group" | "entry" | "balances" | "options" | "rename" | null
   >(null);
+  const [renaming, setRenaming] = useState(false);
+  const canRename = expenseGroup && organizer && trip.status === "active";
+  async function renameGroup(event: Event) {
+    event.preventDefault();
+    if (!canRename || renaming) return;
+    const title = String(
+      new FormData(event.currentTarget as HTMLFormElement).get("groupName") ??
+        "",
+    ).trim();
+    if (!title) {
+      setNotice(tr("Enter a group name.", "กรอกชื่อกลุ่ม"));
+      return;
+    }
+    setRenaming(true);
+    setNotice("");
+    try {
+      const { error } = await supabase.rpc("rename_expense_group", {
+        p_trip_id: trip.id,
+        p_title: title,
+      });
+      if (error) throw error;
+      await queryClient.invalidateQueries({ queryKey: ["trips", uid] });
+      setPanel(null);
+    } catch {
+      setNotice(
+        tr(
+          "Could not rename the group. Please try again.",
+          "เปลี่ยนชื่อกลุ่มไม่สำเร็จ โปรดลองอีกครั้ง",
+        ),
+      );
+    } finally {
+      setRenaming(false);
+    }
+  }
   const [detailId, setDetailId] = useState<string | null>(null);
   const [showSettlements, setShowSettlements] = useState(false);
   const closeLabel = tr("Close", "ปิด");
@@ -2335,12 +2369,58 @@ export function TripActivity({
               <ActionIcon kind="ellipsis" />
             </IconButton>
           </div>
+          {canRename && panel === "rename" && (
+            <ExpenseDialog
+              key="rename"
+              title={tr("Rename group", "เปลี่ยนชื่อกลุ่ม")}
+              closeLabel={tr("Cancel", "ยกเลิก")}
+              onDismiss={() => {
+                setNotice("");
+                setPanel(null);
+              }}
+              busy={renaming}
+              notice={notice}
+            >
+              <form
+                class="editor-panel expense-editor"
+                onSubmit={(event) => void renameGroup(event)}
+              >
+                <label>
+                  {tr("Group name", "ชื่อกลุ่ม")}
+                  <input
+                    name="groupName"
+                    required
+                    maxLength={120}
+                    defaultValue={trip.title}
+                  />
+                </label>
+                <Button size="small" disabled={offline || renaming}>
+                  {tr("Save name", "บันทึกชื่อ")}
+                </Button>
+              </form>
+            </ExpenseDialog>
+          )}
           {panel === "options" && (
             <ExpenseDialog
               title={tr("Expense options", "ตัวเลือกค่าใช้จ่าย")}
               closeLabel={closeLabel}
               onDismiss={dismissPanel}
             >
+              {canRename && (
+                <Button
+                  type="button"
+                  size="small"
+                  appearance="secondary"
+                  prefix={<ActionIcon kind="edit" />}
+                  disabled={offline}
+                  onClick={() => {
+                    setNotice("");
+                    setPanel("rename");
+                  }}
+                >
+                  {tr("Rename group", "เปลี่ยนชื่อกลุ่ม")}
+                </Button>
+              )}
               <ExpenseCurrencySettings
                 key={`${homeKey}:${trip.base_currency}`}
                 primary={trip.base_currency}
