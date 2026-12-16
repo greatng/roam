@@ -258,6 +258,8 @@ export function TripActivity({
   thai,
   refreshStatus,
   tripSettings,
+  expenseGroups,
+  expenseGroup = false,
 }: {
   trip: Trip;
   members: Member[];
@@ -265,6 +267,8 @@ export function TripActivity({
   thai: boolean;
   refreshStatus: ComponentChildren;
   tripSettings?: ComponentChildren;
+  expenseGroups?: Trip[];
+  expenseGroup?: boolean;
 }) {
   const tr = (en: string, th: string) => (thai ? th : en);
   const destinationTimezone = trip.timezone;
@@ -551,6 +555,45 @@ export function TripActivity({
     );
   }
 
+  const [selectedGroupId, setSelectedGroupId] = useState("");
+  const selectedGroup = expenseGroups?.find(
+    (group) => group.id === selectedGroupId,
+  );
+  const [creatingGroup, setCreatingGroup] = useState(false);
+
+  async function createExpenseGroup(event: Event) {
+    event.preventDefault();
+    if (creatingGroup) return;
+    const form = event.currentTarget as HTMLFormElement;
+    const fields = new FormData(form);
+    setCreatingGroup(true);
+    setNotice("");
+    try {
+      const { data, error } = await supabase.rpc("create_expense_group", {
+        p_trip_id: trip.id,
+        p_title: String(fields.get("groupName")).trim(),
+        p_member_ids: fields.getAll("groupMember").map(String),
+      });
+      if (error) throw error;
+      await queryClient.invalidateQueries();
+      if (typeof data === "string") setSelectedGroupId(data);
+      form.reset();
+      const details = form.closest("details");
+      if (details) details.open = false;
+    } catch (error) {
+      setNotice(
+        error instanceof Error
+          ? error.message
+          : tr(
+              "Could not create the expense group.",
+              "สร้างกลุ่มค่าใช้จ่ายไม่สำเร็จ",
+            ),
+      );
+    } finally {
+      setCreatingGroup(false);
+    }
+  }
+
   const queryClient = useQueryClient();
   const expenseDraft = useExpenseDraft(uid, trip.id);
   const expensePhoto = expenseDraft.photo;
@@ -575,6 +618,7 @@ export function TripActivity({
   type TripTab = "today" | "plan" | "expenses" | "preparation" | "trip";
   const tabKey = `roam-trip-tab:${uid}:${trip.id}`;
   function readTab(): TripTab {
+    if (expenseGroup) return "expenses";
     try {
       const value = sessionStorage.getItem(tabKey);
       return value === "plan" ||
@@ -632,8 +676,8 @@ export function TripActivity({
   }, [seniorKey]);
   useEffect(() => {
     localStorage.setItem(seniorKey, String(senior));
-    if (senior) setTab("today");
-  }, [seniorKey, senior]);
+    if (senior && !expenseGroup) setTab("today");
+  }, [seniorKey, senior, expenseGroup]);
   useEffect(() => {
     const update = () => setOffline(!navigator.onLine);
     window.addEventListener("online", update);
@@ -1472,21 +1516,23 @@ export function TripActivity({
             : "activity"
       }
     >
-      <div class="trip-controls">
-        <Button
-          type="button"
-          size="small"
-          appearance={senior ? "primary" : "secondary"}
-          prefix={<ActionIcon kind="senior" />}
-          aria-pressed={senior}
-          onClick={() => setSenior(!senior)}
-        >
-          {senior
-            ? tr("Exit senior view", "ปิดโหมดผู้สูงวัย")
-            : tr("Senior view", "โหมดผู้สูงวัย")}
-        </Button>
-        {refreshStatus}
-      </div>
+      {!expenseGroup && (
+        <div class="trip-controls">
+          <Button
+            type="button"
+            size="small"
+            appearance={senior ? "primary" : "secondary"}
+            prefix={<ActionIcon kind="senior" />}
+            aria-pressed={senior}
+            onClick={() => setSenior(!senior)}
+          >
+            {senior
+              ? tr("Exit senior view", "ปิดโหมดผู้สูงวัย")
+              : tr("Senior view", "โหมดผู้สูงวัย")}
+          </Button>
+          {refreshStatus}
+        </div>
+      )}
       {offline && (
         <p role="status">
           {tr(
@@ -1589,7 +1635,7 @@ export function TripActivity({
           ))}
         </details>
       )}
-      {!senior && (
+      {!senior && !expenseGroup && (
         <nav
           ref={tabs}
           class="activity-tabs"
@@ -1680,6 +1726,72 @@ export function TripActivity({
         />
       )}
       {tab === "trip" && !senior && tripSettings}
+      {tab === "expenses" && !expenseGroup && expenseGroups && (
+        <>
+          {expenseGroups.length > 0 && (
+            <label>
+              {tr("Expense group", "กลุ่มค่าใช้จ่าย")}
+              <select
+                value={selectedGroup?.id ?? ""}
+                onChange={(event) =>
+                  setSelectedGroupId(event.currentTarget.value)
+                }
+              >
+                <option value="">{tr("Whole trip", "ทั้งทริป")}</option>
+                {expenseGroups.map((group) => (
+                  <option key={group.id} value={group.id}>
+                    {group.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {trip.status === "active" &&
+            me &&
+            approved.some(
+              (member) => member.user_id && member.id !== me.id,
+            ) && (
+              <details class="expense-reporting">
+                <summary>
+                  {tr("Create expense group", "สร้างกลุ่มค่าใช้จ่าย")}
+                </summary>
+                <form
+                  class="editor-panel expense-editor"
+                  onSubmit={(event) => void createExpenseGroup(event)}
+                >
+                  <label>
+                    {tr("Group name", "ชื่อกลุ่ม")}
+                    <input name="groupName" required maxLength={120} />
+                  </label>
+                  <fieldset>
+                    <legend>{tr("Group members", "สมาชิกกลุ่ม")}</legend>
+                    <p class="expense-meta">
+                      {tr(
+                        "Only group members can see its expenses. You’re included automatically.",
+                        "เฉพาะสมาชิกกลุ่มที่เห็นค่าใช้จ่าย คุณจะอยู่ในกลุ่มโดยอัตโนมัติ",
+                      )}
+                    </p>
+                    {approved
+                      .filter((member) => member.user_id && member.id !== me.id)
+                      .map((member) => (
+                        <label class="check-option" key={member.id}>
+                          <input
+                            name="groupMember"
+                            type="checkbox"
+                            value={member.id}
+                          />
+                          {member.display_name}
+                        </label>
+                      ))}
+                  </fieldset>
+                  <Button size="small" disabled={creatingGroup || offline}>
+                    {tr("Create group", "สร้างกลุ่ม")}
+                  </Button>
+                </form>
+              </details>
+            )}
+        </>
+      )}
       {tab === "preparation" && !senior ? (
         <Preparation
           key={JSON.stringify([uid, trip.id])}
@@ -2144,6 +2256,16 @@ export function TripActivity({
               </details>
             )}
         </>
+      ) : tab === "expenses" && selectedGroup ? (
+        <TripActivity
+          key={selectedGroup.id}
+          trip={selectedGroup}
+          members={members}
+          uid={uid}
+          thai={thai}
+          refreshStatus={null}
+          expenseGroup
+        />
       ) : tab === "expenses" ? (
         <div class="expenses-workspace">
           <details
